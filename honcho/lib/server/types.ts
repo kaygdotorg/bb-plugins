@@ -63,6 +63,13 @@ export interface ChangeContext {
   signal: AbortSignal;
   /** Reads a bb secret the user entered through bb's secrets prompt (e.g. a provider key). Never logged. */
   secret(name: string): Promise<string | null>;
+  /**
+   * Hands a secret a step produced (e.g. the admin key bootstrap mints) to the
+   * caller who confirmed the plan, once. The engine never logs, stores or
+   * returns it in the ChangeRun. Absent when the engine can't hand one back;
+   * a step that would mint a secret then fails before minting.
+   */
+  secretOutput?(name: string, value: string): void;
 }
 export interface ChangeHandler<I = unknown> {
   kind: ChangePlan["kind"];
