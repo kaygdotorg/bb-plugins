@@ -47,3 +47,31 @@ export interface ChangePlan {
 }
 export interface StepLog { stepId: string; status: "pending" | "running" | "done" | "failed" | "skipped"; output: string }
 export interface ChangeRun { planId: string; status: "running" | "done" | "failed" | "rolled-back"; steps: StepLog[]; startedAt: string; endedAt: string | null }
+
+/**
+ * One kind of planned change. The change engine (lib/server/changes.ts, ops slice)
+ * stores plans, checks the typed confirmation, runs the steps in order with a live
+ * log, and calls rollback when a step fails. Each slice exports its handlers;
+ * server wiring registers them all.
+ */
+export interface ChangeContext {
+  runner: import("./ssh.js").Runner;
+  target: string;
+  profile: ServerProfile;
+  /** Appends redacted progress text to the step's log. */
+  log(text: string): void;
+  signal: AbortSignal;
+  /** Reads a bb secret the user entered through bb's secrets prompt (e.g. a provider key). Never logged. */
+  secret(name: string): Promise<string | null>;
+}
+export interface ChangeHandler<I = unknown> {
+  kind: ChangePlan["kind"];
+  /** Validates the page's input (zod). Inputs never contain secret values. */
+  parse(input: unknown): I;
+  /** Pure: builds the plan the user sees. Throws a plain-words Error when the change can't apply to this server. */
+  plan(input: I, profile: ServerProfile): Omit<ChangePlan, "id" | "createdAt" | "expiresAt">;
+  /** Runs one step; throws to fail it. */
+  run(stepId: string, input: I, ctx: ChangeContext): Promise<void>;
+  /** Undoes completed steps after a failure, newest first. */
+  rollback?(input: I, ctx: ChangeContext, completed: string[]): Promise<void>;
+}
