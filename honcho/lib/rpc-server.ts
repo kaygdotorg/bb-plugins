@@ -28,6 +28,8 @@ export interface Services {
   configPath?: string;
   /** bb-secrets values for redaction (privacy.test). */
   secrets?: () => Promise<string[]>;
+  /** Q68: the server's models screen (lib/server/models-service.ts). */
+  serverModels?: import("./server/models-service.js").ServerModelsService;
 }
 
 // Output schemas only carry the types (handlers return JSON-safe values). Inputs are real zod schemas.
@@ -93,6 +95,9 @@ export const rpcInputs = {
   "settings.set": z.object({ key: z.enum(SETTING_KEYS as [SettingKey, ...SettingKey[]]), value: z.union([z.string().max(16_000), z.number().finite(), z.boolean()]) }),
   "settings.reset": z.object({ key: z.enum(SETTING_KEYS as [SettingKey, ...SettingKey[]]) }),
   "labels.get": z.object({ threadIds: z.array(text(200)).max(200).optional(), projectIds: z.array(text(200)).max(200).optional() }),
+  "server.models.get": empty,
+  "server.models.requestKey": z.object({ name: z.string().regex(/^[A-Z][A-Z0-9_]{0,100}_API_KEY$/) }),
+  "server.models.keyStatus": z.object({ names: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,100}_API_KEY$/)).max(20) }),
 } satisfies Record<keyof RpcMethods, z.ZodType>;
 
 /** Validates one method's input; failures become a clean refusal that never echoes the value. */
@@ -154,6 +159,9 @@ export const rpcContract = defineRpcContract({
   "settings.set": method("settings.set"),
   "settings.reset": method("settings.reset"),
   "labels.get": method("labels.get"),
+  "server.models.get": method("server.models.get"),
+  "server.models.requestKey": method("server.models.requestKey"),
+  "server.models.keyStatus": method("server.models.keyStatus"),
 });
 
 // ---------- peers ----------
@@ -253,6 +261,12 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
     settings: services.settings, config: () => deps.config(), isCloud: () => deps.isCloud(),
     replaceKey: (apiKey) => keys.replace(apiKey), configPath: services.configPath,
   }) : null;
+  /** Server slices refuse in plain words; their errors never carry server output. */
+  const server = async <T>(fn: (m: NonNullable<Services["serverModels"]>) => Promise<T>): Promise<T> => {
+    if (!services.serverModels) throw new experimental_PluginRpcRefusal({ code: "invalid", message: "Server management isn't set up." });
+    try { return await fn(services.serverModels); }
+    catch (error) { throw new experimental_PluginRpcRefusal({ code: "invalid", message: error instanceof Error ? error.message : "The server step failed." }); }
+  };
   const settingsOrRefuse = () => settingsService ?? (() => { throw new experimental_PluginRpcRefusal({ code: "invalid", message: "Settings are unavailable." }); })();
   const ok = { ok: true } as const;
   /** The recall service's refusals (too late to undo, nothing to remove) reach the page as plain messages. */
@@ -424,6 +438,9 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
         projects: await pick(projectIds, async (projectId) => (await bb.sdk.projects.get({ projectId }))?.name),
       };
     },
+    "server.models.get": () => server((m) => m.get()),
+    "server.models.requestKey": ({ name }) => server((m) => m.requestKey(name)),
+    "server.models.keyStatus": ({ names }) => server((m) => m.keyStatus(names)),
   } satisfies { [K in keyof RpcMethods]: (input: RpcMethods[K][0]) => RpcMethods[K][1] | Promise<RpcMethods[K][1]> };
   const validated = Object.fromEntries(Object.entries(handlers).map(([name, fn]) => [
     name, async (input: unknown) => (fn as (i: unknown) => unknown)(parseInput(name as keyof RpcMethods, input)),

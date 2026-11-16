@@ -63,6 +63,11 @@ export interface ChangeContext {
   signal: AbortSignal;
   /** Reads a bb secret the user entered through bb's secrets prompt (e.g. a provider key). Never logged. */
   secret(name: string): Promise<string | null>;
+  /**
+   * Hands a secret the change produced (e.g. a newly minted key) to the user once, outside the
+   * log, the plan, RPC results and activity. Optional: without it the value is only installed.
+   */
+  secretOutput?(name: string, value: string): void;
 }
 export interface ChangeHandler<I = unknown> {
   kind: ChangePlan["kind"];

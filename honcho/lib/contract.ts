@@ -266,4 +266,10 @@ export interface RpcMethods {
   /** Drops the bb override, so ~/.honcho/config.json or the default applies again. */
   "settings.reset": [{ key: SettingKey }, SettingView[]];
   "labels.get": [{ threadIds?: string[]; projectIds?: string[] }, { threads: Record<string, string | null>; projects: Record<string, string | null> }];
+  /** Q68: the model behind each job on the server. Non-secret fields only; keys report only whether they are set. */
+  "server.models.get": [{}, import("./server/models.js").ModelsView];
+  /** Q68: opens bb's secrets form (in a new chat) for one provider key, e.g. LLM_OPENAI_API_KEY. */
+  "server.models.requestKey": [{ name: string }, { threadId: string | null }];
+  /** Q68: which of these provider keys were entered in bb (names only). */
+  "server.models.keyStatus": [{ names: string[] }, { set: string[] }];
 }
