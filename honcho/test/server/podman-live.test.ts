@@ -74,6 +74,7 @@ async function teardown() {
   for (const unit of [...NATIVE_UNITS, "honcho-r6test-bsn-update.service"]) rmSync(join(UNIT_DIR, unit), { force: true });
   quiet(() => userctl("daemon-reload"));
   quiet(() => userctl("reset-failed"));
+  quiet(() => userctl("stop", "honcho-r6test-bsn-db.service"));
   quiet(() => podman(["rm", "-f", "--ignore", "honcho-r6test-bsn-db"]));
   rmSync(NATIVE_DIR, { recursive: true, force: true });
 }
@@ -152,7 +153,8 @@ it.skipIf(!LIVE)("migrates a fake native server into podman, switches ports, and
   writeFileSync(join(NATIVE_DIR, "www", "health"), "native");
   const pw = randomBytes(18).toString("hex");
   writeFileSync(join(NATIVE_DIR, "db.env"), `POSTGRES_PASSWORD=${pw}\n`, { mode: 0o600 });
-  podman(["run", "-d", "--name", "honcho-r6test-bsn-db", "--label", "io.bb.honcho-r6test-bs=1", "-p", `127.0.0.1:${NATIVE_DB_PORT}:5432`, "--env-file", join(NATIVE_DIR, "db.env"), PODMAN_IMAGES.postgres]);
+  // A transient user service in the foreground: `podman run -d` through systemd-run loses its conmon when the wrapper unit ends.
+  execFileSync("systemd-run", ["--user", "--unit=honcho-r6test-bsn-db", "--collect", "podman", "run", "--rm", "--name", "honcho-r6test-bsn-db", "--label", "io.bb.honcho-r6test-bs=1", "-p", `127.0.0.1:${NATIVE_DB_PORT}:5432`, "--env-file", join(NATIVE_DIR, "db.env"), PODMAN_IMAGES.postgres], { stdio: "ignore" });
   for (let i = 0; i < 60; i++) { try { podman(["exec", "honcho-r6test-bsn-db", "pg_isready", "-U", "postgres"]); break; } catch { await new Promise(r => setTimeout(r, 1000)); } }
   await new Promise(r => setTimeout(r, 2000));
   const dump = readFileSync(join(homedir(), ".local/share/honcho/backups", state.backup!));

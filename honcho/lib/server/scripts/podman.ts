@@ -243,9 +243,11 @@ export const UNINSTALL_SCRIPT = script(String.raw`
   for r in deriver api embeddings cache db; do pm rm -f --ignore "$P$r" >/dev/null 2>&1 || true; done
   pm network rm -f "#{P}net" >/dev/null 2>&1 || true
   for v in db cache models; do pm volume rm -f "$P$v" >/dev/null 2>&1 || true; done
-  for s in api.env db.env layout.json api.env.base native-units.state; do us rm -f "$SD/$P$s"; done
+  for s in api.env db.env layout.json api.env.base; do us rm -f "$SD/$P$s"; done
   us rm -rf "$SD/#{P}previous"
+  # A migration's rollback still needs the old services' recorded state after this.
   if [ "$mode" = all ]; then
+    us rm -f "$SD/#{P}native-units.state"
     for f in "$BD"/*; do [ -e "$f" ] || continue; b=$(basename "$f"); if backupname "#{b%.files.tar}"; then us rm -f "$f"; fi; done
   fi
   echo "Removed the Honcho services for $P."

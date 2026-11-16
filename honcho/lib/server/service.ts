@@ -109,6 +109,8 @@ export function createServerService(bb: Bb, options: ServerServiceOptions) {
     run: (planId: string) => engine.run(planId),
     cancel: async (planId: string) => { const result = await engine.cancel(planId); publish(); return result; },
     history: (): Promise<StoredRun[]> => engine.history(),
+    /** A run's secret outputs (bootstrap's admin key), once; for the caller that confirmed it. */
+    takeSecrets: (planId: string) => engine.takeSecrets(planId),
     /** Tests: resolves once every started change has ended. */
     idle: () => engine.idle(),
     stop: () => engine.stop(),

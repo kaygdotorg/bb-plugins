@@ -6,6 +6,9 @@ import {
 } from "../../lib/server/podman-changes";
 import { PODMAN_IMAGES } from "../../lib/server/podman";
 import * as S from "../../lib/server/scripts/podman";
+import { OPS_HANDLERS } from "../../lib/server/ops-handlers";
+import { createChangeEngine } from "../../lib/server/changes";
+import { nativeProfile } from "./fakes";
 
 const NAMES = new Map(Object.entries(S).map(([name, text]) => [text as string, name]));
 // Assembled at runtime so the secret scan never sees a key-shaped literal.
@@ -316,5 +319,21 @@ describe("podman handlers", () => {
       await migrateHandler.rollback!(input, context(late.runner, NATIVE).ctx, ["check", "stop-old", "dump", "user", "files", "env", "pull", "start-db", "restore", "start", "health", "verify", "switch"]);
       expect(late.calls.map(c => [c.script, c.args.slice(2, 4)])).toEqual([["UNINSTALL_SCRIPT", ["data"]], ["NATIVE_UNITS_SCRIPT", ["system", "restore"]]]);
     });
+  });
+
+  it("shares the upgrade and backup kinds with the native handlers: the server's layout picks one", async () => {
+    const handlers = [...OPS_HANDLERS, ...podmanHandlers];
+    const pick = async (prof: ServerProfile, kind: "upgrade" | "backup") => {
+      const store = new Map<string, unknown>();
+      const engine = createChangeEngine({
+        kv: { get: async <T>(k: string) => store.get(k) as T, set: async (k: string, v: unknown) => { store.set(k, v); } },
+        runner: fakeRunner().runner, handlers, current: async () => ({ target: prof.target, profile: prof }), publish: () => {}, redact: t => t,
+      });
+      return (await engine.plan(kind, {})).title;
+    };
+    expect(await pick(profile({ layout: "podman" }), "upgrade")).toBe(`Upgrade Honcho to ${PODMAN_IMAGES.honcho.split(":").pop()}`);
+    expect(await pick(profile({ layout: "podman" }), "backup")).toBe("Back up the Honcho server");
+    expect(await pick(nativeProfile(), "backup")).not.toBe("Back up the Honcho server");
+    expect(await pick(nativeProfile(), "upgrade")).not.toMatch(/^Upgrade Honcho to v/);
   });
 });

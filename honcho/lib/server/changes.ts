@@ -51,6 +51,8 @@ interface Entry {
   run: ChangeRun | null;
   controller: AbortController | null;
   done: Promise<void> | null;
+  /** Secrets a step handed back (ctx.secretOutput): memory only, never logged or persisted, taken once. */
+  secrets?: Map<string, string>;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)) || "The step failed.";
@@ -114,6 +116,7 @@ export function createChangeEngine(options: ChangeEngineOptions) {
         publishSoon();
       },
       secret: (name: string) => options.secret?.(name) ?? Promise.resolve(null),
+      secretOutput(name: string, value: string) { (entry.secrets ??= new Map()).set(name, value); },
     };
   }
 
@@ -249,6 +252,19 @@ export function createChangeEngine(options: ChangeEngineOptions) {
     async history(): Promise<StoredRun[]> {
       const rows = await stored();
       return rows.map(r => { const live = plans.get(r.plan.id)?.run; return live ? { plan: r.plan, run: live } : r; });
+    },
+
+    /**
+     * Hands over, once, the secrets a run's steps produced (e.g. the admin key
+     * bootstrap mints), for the caller that confirmed the plan. They live only
+     * in memory and are gone after this call or when the plan is pruned.
+     */
+    takeSecrets(planId: string): Record<string, string> {
+      const entry = plans.get(planId);
+      if (!entry?.secrets?.size) return {};
+      const out = Object.fromEntries(entry.secrets);
+      entry.secrets.clear();
+      return out;
     },
 
     /** The change running on a server now, if any. */

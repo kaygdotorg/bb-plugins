@@ -10,6 +10,7 @@ import { readPrivacy, registerRpc } from "./lib/rpc-server.js";
 import { createSecretsService, secretRequestPaths } from "./lib/secrets.js";
 import { defineSettings, settingsView } from "./lib/settings.js";
 import { OPS_HANDLERS } from "./lib/server/ops-handlers.js";
+import { podmanHandlers } from "./lib/server/podman-changes.js";
 import { createServerService } from "./lib/server/service.js";
 import { runScript } from "./lib/server/ssh.js";
 import { registerTools } from "./lib/tools/index.js";
@@ -132,7 +133,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   const server = createServerService(bb, {
     runner: runScript,
     settings: { serverSsh: view.serverSsh },
-    handlers: [...OPS_HANDLERS],
+    handlers: [...OPS_HANDLERS, ...podmanHandlers],
     workspace: async () => (await deps.config()).config.workspace,
     denyValues: async () => [...(await deps.config().then(r => r.keys, () => [] as string[])), ...(await secretValues())],
     patterns: async () => compile((await readPrivacy(bb.storage.kv)).patterns),
