@@ -43,17 +43,29 @@ export async function listConfigKeys(path = defaultConfigPath()): Promise<string
 function sameOrigin(a: string, b: string): boolean | undefined {
   try { return new URL(a).origin === new URL(b).origin; } catch { return undefined; }
 }
+/** Used when neither bb nor ~/.honcho/config.json sets a value. */
+export const CONNECTION_DEFAULTS: Readonly<ConnectionConfig> = { baseUrl: "https://api.honcho.dev", apiKey: "", workspace: "hermes", peerName: "hermy" };
+/** Only the connection fields the file itself sets (claude_code host block first). */
+function fileConnection(file: ObjectValue): ConfigOverrides {
+  const host = object(object(file.hosts).claude_code);
+  const found: ConfigOverrides = {
+    baseUrl: string(host.baseUrl) ?? string(object(file.endpoint).baseUrl) ?? string(file.baseUrl),
+    apiKey: string(host.apiKey) ?? string(file.apiKey),
+    workspace: string(host.workspace) ?? string(file.workspace),
+    peerName: string(host.peerName) ?? string(file.peerName),
+  };
+  for (const key of Object.keys(found) as Array<keyof ConnectionConfig>) if (found[key] === undefined) delete found[key];
+  return found;
+}
+/** What ~/.honcho/config.json sets, without defaults or bb overrides. Holds the key: never return it to a caller as is. */
+export async function readFileConnection(path = defaultConfigPath()): Promise<ConfigOverrides> {
+  return fileConnection(await readConfigFile(path));
+}
 /** No memoization: key rotations and edits take effect on the next call.
  * undefined means inherit; an explicit empty key supports unauthenticated hosts. */
 export async function readConfig(overrides: ConfigOverrides = {}, path = defaultConfigPath()): Promise<ConfigResult> {
   const file = await readConfigFile(path);
-  const host = object(object(file.hosts).claude_code);
-  const inherited: ConnectionConfig = {
-    baseUrl: string(host.baseUrl) ?? string(object(file.endpoint).baseUrl) ?? string(file.baseUrl) ?? "https://api.honcho.dev",
-    apiKey: string(host.apiKey) ?? string(file.apiKey) ?? "",
-    workspace: string(host.workspace) ?? string(file.workspace) ?? "hermes",
-    peerName: string(host.peerName) ?? string(file.peerName) ?? "hermy",
-  };
+  const inherited: ConnectionConfig = { ...CONNECTION_DEFAULTS, ...fileConnection(file) };
   const config = { ...inherited };
   const warnings: string[] = [];
   for (const key of Object.keys(inherited) as Array<keyof ConnectionConfig>) {

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import type { PrivacySettings } from "../lib/contract";
+import type { PauseEntry, PrivacySettings } from "../lib/contract";
 import { useAction, useLabels, useMemoryRpc, useRemote } from "./data";
-import { ago, lineErrors, type LineError } from "./format";
+import { ago, GROUP_HINT, lineErrors, type LineError } from "./format";
 import { ThreadLink } from "./links";
 import { Button, Card, Empty, Loading, Offline, Section, Switch, inputClass } from "./primitives";
 
 const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 
+const PAUSE_KIND = { thread: "Chat", project: "Project", group: "Group" } as const;
+
+/** Everything paused (chats, projects and groups), each with its own resume. */
 function Pauses() {
   const rpc = useMemoryRpc();
   const pauses = useRemote("pause.list", {});
@@ -15,29 +18,34 @@ function Pauses() {
     (pauses.data ?? []).filter((p) => p.kind === "project").map((p) => p.id),
   );
   const { busy, error, run } = useAction();
+  const resume = (p: PauseEntry) => void run(`${p.kind}:${p.id}`, async () => {
+    if (p.kind === "group") await rpc.call("groups.pause", { group: p.id, paused: false });
+    else await rpc.call("pause.set", { kind: p.kind, id: p.id, paused: false });
+    await pauses.refetch();
+  });
   return (
-    <Section title="paused" hint="memory doesn't save paused chats or projects. whatever was saved earlier stays.">
+    <Section title="Paused" hint="Memory doesn't save paused chats, projects or groups. Whatever was saved earlier stays.">
       {pauses.data === null ? (
         pauses.error ? <Offline message={pauses.error} onRetry={() => void pauses.refetch()} /> : <Loading what="paused chats" />
       ) : pauses.data.length === 0 ? (
-        <Empty title="nothing is paused" />
+        <Empty title="Nothing is paused" />
       ) : (
-        <ul className="overflow-hidden rounded-lg border border-border bg-card" aria-label="paused chats and projects">
+        <ul className="overflow-hidden rounded-lg border border-border bg-card" aria-label="Paused chats, projects and groups">
           {pauses.data.map((p) => (
             <li key={`${p.kind}:${p.id}`} className="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-b-0">
-              <span className="w-14 shrink-0 text-2xs text-muted-foreground">{p.kind === "thread" ? "chat" : "project"}</span>
+              <span className="w-14 shrink-0 text-xs text-muted-foreground">{PAUSE_KIND[p.kind]}</span>
               {p.kind === "thread" ? (
                 <span className="flex min-w-0 flex-1"><ThreadLink id={p.id} title={labels.thread(p.id)} /></span>
               ) : (
-                <span className="min-w-0 flex-1 truncate text-xs">{labels.project(p.id) ?? "unnamed project"}</span>
+                <span className="min-w-0 flex-1 truncate text-sm leading-5" title={p.kind === "group" ? GROUP_HINT : undefined}>{p.kind === "project" ? labels.project(p.id) ?? "Unnamed project" : p.id}</span>
               )}
-              <span className="shrink-0 text-2xs text-muted-foreground">paused {ago(p.since)}</span>
-              <Button variant="ghost" className="h-6 px-1.5" title="start saving again" disabled={busy !== null} onClick={() => void run(p.id, async () => { await rpc.call("pause.set", { kind: p.kind, id: p.id, paused: false }); await pauses.refetch(); })}>resume</Button>
+              <span className="shrink-0 text-xs text-muted-foreground">Paused {ago(p.since)}</span>
+              <Button variant="ghost" className="h-6 px-1.5" title="Start saving again" aria-label={`Resume ${PAUSE_KIND[p.kind].toLowerCase()} ${p.kind === "group" ? p.id : ""}`.trim()} disabled={busy !== null} onClick={() => resume(p)}>Resume</Button>
             </li>
           ))}
         </ul>
       )}
-      {error ? <p className="text-2xs text-destructive">{error}</p> : null}
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
     </Section>
   );
 }
@@ -54,10 +62,10 @@ function LineProblems({ text, errors }: { text: string; errors: LineError[] }) {
   // The server counts entries (blank lines dropped); the person counts lines in the box.
   const rawLines = text.split("\n").flatMap((l, i) => (l.trim() ? [i + 1] : []));
   return (
-    <ul className="space-y-0.5" aria-label="problems">
+    <ul className="space-y-0.5" aria-label="Problems">
       {errors.map((e) => (
-        <li key={`${e.index ?? "all"}:${e.message}`} role="alert" className="flex gap-2 text-2xs text-destructive">
-          {e.index === null ? null : <span className="shrink-0 font-mono">line {rawLines[e.index] ?? e.index + 1}</span>}
+        <li key={`${e.index ?? "all"}:${e.message}`} role="alert" className="flex gap-2 text-xs text-destructive">
+          {e.index === null ? null : <span className="shrink-0 font-mono">Line {rawLines[e.index] ?? e.index + 1}</span>}
           <span className="min-w-0 flex-1 break-words">{e.index === null ? null : <span className="font-mono">{entries[e.index] ?? ""} </span>}{e.message}</span>
         </li>
       ))}
@@ -103,7 +111,7 @@ function Rules({ settings, onSaved }: { settings: PrivacySettings; onSaved(): vo
   const box = (field: Field, label: string, hint: string, placeholder: string) => (
     <label className="block space-y-1">
       <span className="text-xs">{label}</span>
-      <span className="block text-2xs text-muted-foreground">{hint}</span>
+      <span className="block text-xs text-muted-foreground">{hint}</span>
       <textarea
         aria-label={label}
         aria-invalid={problems.some((p) => p.field === field)}
@@ -140,21 +148,21 @@ function Rules({ settings, onSaved }: { settings: PrivacySettings; onSaved(): vo
       const found = lineErrors(e);
       setProblems(found);
       if (found.length === 0) throw e; // no line to blame: shows as the general message. the text stays.
-      throw new Error(found.length === 1 ? "one entry needs fixing" : `${found.length} entries need fixing`);
+      throw new Error(found.length === 1 ? "One entry needs fixing" : `${found.length} entries need fixing`);
     }
   });
 
   return (
-    <Section title="never save or hide" hint="one entry per line.">
+    <Section title="Never save or hide" hint="One entry per line.">
       <Card className="space-y-3 p-3">
-        {box("denyRemotes", "skip these repositories", "chats in a repository with a matching repository address (the one you clone from) are never saved. for example git@github.com:client/*", "git@github.com:client/*")}
-        {box("denyPaths", "skip these folders", "chats in these folders are never saved. /work/client/** covers everything inside; a single * stays within one folder.", "/work/client/**")}
-        {box("patterns", "hide text matching", "text that matches one of these patterns is replaced with [REDACTED] before anything is saved. these are patterns (advanced), so leave this empty unless you know how they work. one per line.", "")}
+        {box("denyRemotes", "Skip these repositories", "Chats in a repository with a matching address (the one you clone from) are never saved. For example git@github.com:client/*", "git@github.com:client/*")}
+        {box("denyPaths", "Skip these folders", "Chats in these folders are never saved. /work/client/** covers everything inside; a single * stays within one folder.", "/work/client/**")}
+        {box("patterns", "Hide text matching", "Text that matches one of these patterns is replaced with [REDACTED] before anything is saved. These are patterns (advanced), so leave this empty unless you know how they work. One per line.", "")}
         <div className="flex items-center gap-2">
-          <Button disabled={!dirty || busy !== null} onClick={save}>save</Button>
-          {error ? <span role="alert" className="text-2xs text-destructive">{error}</span>
-            : dirty ? <span className="text-2xs text-muted-foreground">unsaved changes</span>
-            : justSaved ? <span role="status" className="text-2xs text-muted-foreground">saved</span> : null}
+          <Button disabled={!dirty || busy !== null} onClick={save}>Save</Button>
+          {error ? <span role="alert" className="text-xs text-destructive">{error}</span>
+            : dirty ? <span className="text-xs text-muted-foreground">Unsaved changes</span>
+            : justSaved ? <span role="status" className="text-xs text-muted-foreground">Saved</span> : null}
         </div>
       </Card>
     </Section>
@@ -169,22 +177,22 @@ function TestBox() {
   const [hasText, setHasText] = useState(false);
   const [result, setResult] = useState<{ text: string; count: number } | null>(null);
   return (
-    <Section title="try it on some text" hint="paste text to see what would be hidden before saving. nothing is saved.">
+    <Section title="Try it on some text" hint="Paste text to see what would be hidden before saving. Nothing is saved.">
       <Card className="space-y-2 p-3">
         <textarea
           ref={box}
-          aria-label="text to try"
+          aria-label="Text to try"
           className={`${inputClass} min-h-16 font-mono`}
-          placeholder="paste something that might hold a password or key"
+          placeholder="Paste something that might hold a password or key"
           spellCheck={false}
           onChange={(e) => { setHasText(e.target.value.length > 0); setResult((old) => (old === null ? old : null)); }}
         />
         <div className="flex items-center gap-2">
-          <Button disabled={busy !== null || !hasText} onClick={() => void run("test", async () => setResult(await rpc.call("privacy.test", { text: box.current?.value ?? "" })))}>try it</Button>
-          {result ? <span role="status" className="text-2xs text-muted-foreground">{result.count === 0 ? "nothing would be hidden" : `${result.count} would be hidden`}</span> : null}
-          {error ? <span className="text-2xs text-destructive">{error}</span> : null}
+          <Button disabled={busy !== null || !hasText} onClick={() => void run("test", async () => setResult(await rpc.call("privacy.test", { text: box.current?.value ?? "" })))}>Try it</Button>
+          {result ? <span role="status" className="text-xs text-muted-foreground">{result.count === 0 ? "Nothing would be hidden" : `${result.count} would be hidden`}</span> : null}
+          {error ? <span className="text-xs text-destructive">{error}</span> : null}
         </div>
-        {result ? <pre aria-label="text after hiding" className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{result.text}</pre> : null}
+        {result ? <pre aria-label="Text after hiding" className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{result.text}</pre> : null}
       </Card>
     </Section>
   );
@@ -195,17 +203,18 @@ function Deletes({ settings, onSaved }: { settings: PrivacySettings; onSaved(): 
   const { busy, error, run } = useAction();
   const set = (patch: Partial<PrivacySettings>) => void run("toggle", async () => { await rpc.call("privacy.set", patch); onSaved(); });
   return (
-    <Section title="when you delete a chat" hint="archiving a chat keeps everything.">
+    <Section title="When you delete a chat" hint="Archiving a chat keeps everything.">
       <Card className="space-y-3 p-3">
-        <Switch label="also delete its saved copy from memory" description="removes the saved conversation. the short profile memory keeps about you may still mention it until that profile refreshes." checked={settings.deleteOnDelete} disabled={busy !== null} onChange={(v) => set({ deleteOnDelete: v })} />
-        <Switch label="also remove what memory learned from it" description="removes the things memory learned that came from the deleted messages." checked={settings.purgeConclusionsOnDelete} disabled={busy !== null} onChange={(v) => set({ purgeConclusionsOnDelete: v })} />
-        {error ? <p className="text-2xs text-destructive">{error}</p> : null}
+        <Switch label="Also delete its saved copy from memory" description="Removes the saved conversation. The short profile memory keeps about you may still mention it until that profile refreshes." checked={settings.deleteOnDelete} disabled={busy !== null} onChange={(v) => set({ deleteOnDelete: v })} />
+        <Switch label="Also remove what memory learned from it" description="Removes what memory learned from the deleted messages." checked={settings.purgeConclusionsOnDelete} disabled={busy !== null} onChange={(v) => set({ purgeConclusionsOnDelete: v })} />
+        {error ? <p className="text-xs text-destructive">{error}</p> : null}
       </Card>
     </Section>
   );
 }
 
-export function PrivacyTab() {
+/** Settings › Privacy: what's paused, what's never saved or hidden, and what deleting a chat removes. */
+export function PrivacySection() {
   const settings = useRemote("privacy.get", {});
   return (
     <div className="space-y-5">
@@ -222,3 +231,4 @@ export function PrivacyTab() {
     </div>
   );
 }
+

@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { SettingView } from "../lib/contract";
 import { useAction, useMemoryRpc, useRemote } from "./data";
 import { Button, Card, Field, inputClass, Loading, Offline, Section } from "./primitives";
 
-export function KeysTab() {
+/**
+ * The server key: what the current one can do, replace it (tested first), create keys for other
+ * machines. `source` is the key's setting chip and reset from Settings › Server and key.
+ */
+export function KeyControls({ setting, source }: { setting?: SettingView; source?: ReactNode }) {
   const remote = useRemote("keys.get", {}, { live: false, pollMs: 0 });
   const rpc = useMemoryRpc();
   const { busy, error, run } = useAction();
@@ -20,14 +25,14 @@ export function KeysTab() {
   const replace = (apiKey: string | null) => void run("replace", async () => {
     try {
       await rpc.call("keys.replace", { apiKey });
-      setNotice(apiKey === null ? "Using the config file again." : "Key tested and saved.");
+      setNotice(apiKey === null ? "Using the key in ~/.honcho/config.json again." : "Key tested and saved.");
       await remote.refetch();
     } finally { setReplacement(""); }
   });
   return <div className="space-y-5">
-    <Section title="Current key" hint="The key value stays private.">
+    <Section title="Server key" hint="The key itself is never shown.">
       <Card className="space-y-3 p-3">
-        <dl><Field label="Source">{s.source === "bb-secret" ? "BB secret" : s.source === "config-file" ? "Honcho config file" : "No key"}</Field>
+        <dl><Field label="Where it comes from">{source ?? (s.source === "bb-secret" ? "Changed in bb" : s.source === "config-file" ? "~/.honcho/config.json" : "No key")}</Field>
           <Field label="Permissions">{s.level === "unknown" ? "Unknown (opaque key)" : s.level}</Field>
           <Field label="Workspace">{s.workspace ?? (s.level === "admin" ? "All workspaces" : s.activeWorkspace)}</Field>
           <Field label="Expires">{s.expiresAt ? new Date(s.expiresAt).toLocaleString() : "No expiry reported"}</Field></dl>
@@ -35,7 +40,7 @@ export function KeysTab() {
         <form className="space-y-2" onSubmit={e => { e.preventDefault(); replace(replacement); }}>
           <label className="block space-y-1 text-xs">Replace key<input type="password" autoComplete="off" className={inputClass} value={replacement} onChange={e => setReplacement(e.target.value)} /></label>
           <div className="flex flex-wrap gap-2"><Button type="submit" disabled={!!busy || !replacement.trim()}>Test and save</Button>
-            <Button disabled={!!busy || s.source !== "bb-secret"} onClick={() => replace(null)}>Use config file again</Button></div>
+            <Button disabled={!!busy || (setting ? setting.source !== "bb" : s.source !== "bb-secret")} onClick={() => replace(null)}>Use the file's key again</Button></div>
         </form>
         {notice ? <p role="status" className="text-xs">{notice}</p> : null}
       </Card>
@@ -43,7 +48,7 @@ export function KeysTab() {
     <Section title="Create a key" hint="Give another machine or assistant only the access it needs.">
       <Card className="space-y-3 p-3">
         {created ? <div className="space-y-2" role="status">
-          <p className="text-xs">Save this key now. BB will not show it again.</p>
+          <p className="text-xs">Save this key now. bb will not show it again.</p>
           <label className="block text-xs">New key<textarea readOnly autoComplete="off" className={`${inputClass} break-all`} value={created} onFocus={e => e.target.select()} /></label>
           <Button onClick={() => setCreated(null)}>I’ve saved it</Button>
         </div> : <form className="space-y-3" onSubmit={e => { e.preventDefault(); void run("mint", async () => {
@@ -74,3 +79,4 @@ export function KeysTab() {
     </Section>
   </div>;
 }
+

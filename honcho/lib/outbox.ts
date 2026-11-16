@@ -246,6 +246,10 @@ export class Outbox {
   groupPaused(scope: string): boolean {
     return !!this.db.prepare("SELECT 1 FROM group_pauses WHERE scope=? AND to_at IS NULL").get(scope);
   }
+  /** Groups paused right now, oldest first. */
+  openGroupPauses(): Array<{ scope: string; since: number }> {
+    return (this.db.prepare("SELECT scope, MIN(from_at) AS since FROM group_pauses WHERE to_at IS NULL GROUP BY scope ORDER BY since").all() as Array<{ scope: string; since: number }>);
+  }
   hasGroupPauses(): boolean {
     return !!this.db.prepare("SELECT 1 FROM group_pauses LIMIT 1").get();
   }

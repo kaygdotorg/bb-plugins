@@ -2,34 +2,50 @@
 // bb rejects a key defined twice in one load, so slices never define their
 // own: server.ts calls defineSettings once and hands out the views below.
 import type { BbPluginApi, PluginSettingDescriptor } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import { clampHookBudget, DEFAULT_HOOK_BUDGET_MS, MAX_HOOK_BUDGET_MS, RECALL_SETTING_DESCRIPTORS, type RecallSettings } from "./recall/ports.js";
 
 /** Connection overrides. Empty values inherit from ~/.honcho/config.json; the file stays the zero-config source. */
 export const CONNECTION_SETTING_DESCRIPTORS = {
-  preset: { type: "select", label: "Connection", description: "Honcho cloud (key required) or a self-hosted server (key optional). Empty: inferred from the URL.", options: ["cloud", "self-hosted"] },
-  baseUrl: { type: "string", label: "Server URL", description: "Overrides the url in ~/.honcho/config.json. Ignored for the cloud preset." },
-  workspace: { type: "string", label: "Workspace", description: "Overrides the workspace in ~/.honcho/config.json." },
-  peerName: { type: "string", label: "User peer", description: "Overrides the user peer in ~/.honcho/config.json." },
-  apiKey: { type: "string", label: "API key", description: "Overrides the key in ~/.honcho/config.json.", secret: true },
+  preset: {
+    type: "select", label: "Server type",
+    description: "Honcho cloud needs a key; your own server may not. Leave empty to work it out from the server address.",
+    options: ["cloud", "self-hosted"], experimental_optionLabels: { cloud: "Honcho cloud", "self-hosted": "Your own server" },
+  },
+  baseUrl: { type: "string", label: "Server address", description: "Leave empty to use the address in ~/.honcho/config.json. Not used with Honcho cloud." },
+  workspace: { type: "string", label: "Workspace", description: "The space on the server that holds your memory. Leave empty to use ~/.honcho/config.json." },
+  peerName: { type: "string", label: "Your name", description: "The name memory saves you under. Leave empty to use ~/.honcho/config.json." },
+  apiKey: { type: "string", label: "Server key", description: "The key bb signs in to the server with. Leave empty to use the key in ~/.honcho/config.json.", secret: true },
 } satisfies Record<string, PluginSettingDescriptor>;
 
 export { clampHookBudget, DEFAULT_HOOK_BUDGET_MS, MAX_HOOK_BUDGET_MS };
 export const DEFAULT_BACKFILL_RATE = 300;
+export const MAX_BACKFILL_RATE = 10_000;
 
-export const SETTING_DESCRIPTORS = {
+/** Every setting in plain words, as Memory › Settings shows it. */
+export const PLAIN_SETTING_DESCRIPTORS = {
   ...CONNECTION_SETTING_DESCRIPTORS,
   ...RECALL_SETTING_DESCRIPTORS,
   captureRequiresSwitchover: {
-    type: "boolean" as const, label: "Capture only after switch-over",
-    description: "Claude Code and Codex threads are captured only once bb rebuilt their session with the harness honcho integrations off, so nothing is saved twice.",
+    type: "boolean" as const, label: "Save only after switch-over",
+    description: "Claude Code and Codex chats are saved only once bb restarted them with the old Honcho plugins off, so nothing is saved twice.",
     default: true,
   },
   backfillMessagesPerMinute: {
-    type: "number" as const, label: "Backfill messages per minute",
-    description: "Upload rate for the backfill, so live derivation is not starved.",
+    type: "number" as const, label: "Import speed (messages per minute)",
+    description: "How fast past chats are imported, so memory keeps up with new chats meanwhile.",
+    experimental_schema: z.number().positive().max(MAX_BACKFILL_RATE),
     default: DEFAULT_BACKFILL_RATE,
   },
 } satisfies Record<string, PluginSettingDescriptor>;
+export type SettingKey = keyof typeof PLAIN_SETTING_DESCRIPTORS;
+
+/** bb's own plugin settings page shows these descriptions; each points to the one settings home. */
+export const SETTINGS_POINTER = "Also in Memory › Settings.";
+function pointed<T extends Record<string, PluginSettingDescriptor>>(descriptors: T): T {
+  return Object.fromEntries(Object.entries(descriptors).map(([key, d]) => [key, { ...d, description: `${d.description} ${SETTINGS_POINTER}` }])) as T;
+}
+export const SETTING_DESCRIPTORS = pointed(PLAIN_SETTING_DESCRIPTORS);
 
 export function defineSettings(bb: Pick<BbPluginApi, "settings">) {
   return bb.settings.define(SETTING_DESCRIPTORS);

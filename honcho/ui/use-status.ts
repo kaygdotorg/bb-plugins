@@ -60,7 +60,9 @@ export function createStatusStore(rpc: Rpc, pollMs = POLL_MS): StatusStore {
       listeners.add(listener);
       if (listeners.size === 1) {
         for (const p of ALL) run(p);
-        timer = setInterval(() => { for (const p of ALL) run(p); }, pollMs);
+        // Health is local; the connection test and learning reach the server, so they run every other tick.
+        let tick = 0;
+        timer = setInterval(() => { tick++; run("health"); if (tick % 2 === 0) { run("test"); run("learning"); } }, pollMs);
       }
       return () => {
         listeners.delete(listener);
