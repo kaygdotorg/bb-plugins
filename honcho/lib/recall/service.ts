@@ -4,6 +4,7 @@ import type { Conclusion } from "../honcho-client.js";
 import { MemoryCache, REFRESH_INTERVAL_MS } from "./cache.js";
 import { clampHookBudget, RECALL_SETTING_DESCRIPTORS, type RecallPorts, type RecallSettings } from "./ports.js";
 import { recallHostsKey, recallShared, toView, type RecallShared } from "./shared.js";
+import { createRemovalQueue, MAX_REMOVE, type RemovalQueue } from "./removals.js";
 
 export type RecallDeps = Deps & { recall?: RecallPorts };
 export type RecallRuntime = RecallService & {
@@ -28,12 +29,19 @@ const EXACT_SCAN_PAGES = 5;
 const SEMANTIC_BELOW = 10;
 const SEMANTIC_DISTANCE = 0.5;
 const TITLE_TTL_MS = 5 * 60_000;
+/** Pages of 100 scanned for the conclusion an edit replaces, when the cache doesn't hold it. */
+const EDIT_SCAN_PAGES = 10;
+
+export class RemovalRefused extends Error {
+  constructor(message: string) { super(message); this.name = "RemovalRefused"; }
+}
 
 export interface RecallInternals {
   shared: RecallShared;
   cache: MemoryCache;
   settings: RecallSettings;
   deps: RecallDeps;
+  removals: RemovalQueue;
 }
 const internals = new WeakMap<RecallRuntime, RecallInternals>();
 export function recallInternals(recall: RecallRuntime): RecallInternals {
@@ -66,9 +74,46 @@ export function createRecallService(bb: BbPluginApi, deps: RecallDeps): RecallRu
     void shared.gate.checkDenied({ id: thread.id, projectId: thread.projectId, environmentId: thread.environmentId ?? null });
   });
 
-  const views = (items: readonly Conclusion[]): ConclusionView[] => {
+  // Waiting removals are hidden everywhere memory is read (lists, the card, session memory).
+  const views = (all: readonly Conclusion[]): ConclusionView[] => {
+    const hidden = shared.hidden();
+    const items = hidden.size ? all.filter(c => !hidden.has(c.id)) : all;
     const marks = shared.store.many(items.map(c => c.id));
     return items.map(c => toView(c, marks.get(c.id)));
+  };
+
+  /** The permanent delete, without activity: the removal queue's delete path and deleteConclusion's. */
+  const deleteNow = async (id: string) => {
+    const { client } = await shared.client();
+    await client.deleteConclusion(id);
+    shared.store.forget(id);
+  };
+  const removals = createRemovalQueue({
+    outbox: deps.outbox,
+    deleteOne: deleteNow,
+    async deleted(ids) {
+      deps.activity.record({ kind: "delete", summary: ids.length === 1 ? "removed 1 memory" : `removed ${ids.length} memories` });
+      await shared.invalidateMemory();
+    },
+    failed(_id, error) {
+      deps.activity.record({ kind: "failure", summary: "removing a memory failed; retrying in 30 s", error: error instanceof Error ? error.name : "error" });
+    },
+  });
+  shared.hidden = () => removals.hidden();
+
+  /** The conclusion an edit replaces: from the cache, else the user's newest pages. */
+  const findConclusion = async (id: string): Promise<Conclusion | null> => {
+    const snap = cache.snapshot();
+    const cached = [...snap.recent, ...[...snap.scopes.values()].flatMap(e => e.conclusions)].find(c => c.id === id);
+    if (cached) return cached;
+    const { client, peer } = await shared.client();
+    for (let page = 1; page <= EDIT_SCAN_PAGES; page++) {
+      const res = await client.listConclusions({ observer: peer, observed: peer }, { size: 100, page, reverse: true });
+      const hit = res.items.find(c => c.id === id);
+      if (hit) return hit;
+      if (res.items.length < 100 || (res.pages !== undefined && page >= res.pages)) break;
+    }
+    return null;
   };
 
   const titles = new Map<string, { title: string | null; at: number }>();
@@ -99,7 +144,7 @@ export function createRecallService(bb: BbPluginApi, deps: RecallDeps): RecallRu
           out.push({ kind: "turn", at: note.at, scope: record.scope, items: record.items.map(i => ({ ...i, sourceTitle: null })) });
         }
       }
-      for (const s of shared.store.sessionInjections(threadId, since)) out.push({ kind: "session", at: s.at, scope: s.scope, items: [], card: s.card });
+      for (const s of shared.store.sessionInjections(threadId, since)) out.push({ kind: "session", at: s.at, scope: s.scope, items: s.items.map(i => ({ ...i, sourceTitle: null })), card: s.card });
       const ids = new Set(out.flatMap(i => i.items.flatMap(it => it.sourceThreadId ? [it.sourceThreadId] : [])));
       const known = new Map(await Promise.all([...ids].map(async id => [id, await titleOf(id)] as const)));
       for (const injection of out) for (const item of injection.items) item.sourceTitle = item.sourceThreadId ? known.get(item.sourceThreadId) ?? null : null;
@@ -156,11 +201,41 @@ export function createRecallService(bb: BbPluginApi, deps: RecallDeps): RecallRu
       return views(out);
     },
     async deleteConclusion(id) {
-      const { client } = await shared.client();
-      await client.deleteConclusion(id);
-      shared.store.forget(id);
+      await deleteNow(id);
       deps.activity.record({ kind: "delete", summary: "deleted 1 conclusion" });
       await shared.invalidateMemory();
+    },
+    async removeConclusions(ids) {
+      const unique = [...new Set(ids)];
+      if (!unique.length || unique.length > MAX_REMOVE) throw new RemovalRefused(`Remove 1 to ${MAX_REMOVE} memories at a time.`);
+      const { undoToken, dueAt, queued } = removals.queue(unique);
+      if (!queued.length) throw new RemovalRefused("That memory is already being removed.");
+      return { undoToken, dueAt };
+    },
+    async undoRemoval(token) {
+      if (!removals.undo(token)) throw new RemovalRefused("Too late to undo: it was already removed.");
+    },
+    async editConclusion(id, text) {
+      const content = text.trim();
+      if (!content) throw new RemovalRefused("Write the corrected memory first.");
+      if (shared.hidden().has(id)) throw new RemovalRefused("That memory is already being removed.");
+      const original = await findConclusion(id);
+      if (!original) throw new RemovalRefused("Couldn't find that memory any more.");
+      const redactor = await shared.gate.redactor();
+      const { client } = await shared.client();
+      // The corrected one exists before the old one is queued: a failed create leaves the old untouched.
+      // No session_id: the user's correction outlives the chat the old one came from.
+      const [created] = await client.createConclusions([{ content: redactor(content).text, observer_id: original.observer_id, observed_id: original.observed_id }]);
+      if (!created) throw new RemovalRefused("Honcho didn't save the corrected memory.");
+      shared.store.confirm(created.id);
+      const { undoToken, dueAt, queued } = removals.queue([id], created.id);
+      if (!queued.length) {
+        // Queued meanwhile by another removal: keep exactly one of the two, the old one's removal stands.
+        removals.queue([created.id]);
+        throw new RemovalRefused("That memory is already being removed.");
+      }
+      cache.request(true);
+      return { undoToken, dueAt, id: created.id };
     },
     conclusionsForThread: threadId => shared.store.conclusionsForThread(threadId),
     forgetConclusions(ids) {
@@ -173,20 +248,22 @@ export function createRecallService(bb: BbPluginApi, deps: RecallDeps): RecallRu
     },
     async run(signal) {
       if (signal.aborted) return;
+      removals.start();
       void cache.refresh().catch(() => undefined);
       const interval = setInterval(() => { void cache.refresh().catch(() => undefined); }, REFRESH_INTERVAL_MS);
       interval.unref?.();
       await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
       clearInterval(interval);
       cache.cancel();
+      removals.stop();
     },
-    stop() { cache.cancel(); },
+    stop() { cache.cancel(); removals.stop(); },
     start() {
       const controller = new AbortController();
       void recall.run(controller.signal);
       return () => { controller.abort(); recall.stop(); };
     },
   };
-  internals.set(recall, { shared, cache, settings, deps });
+  internals.set(recall, { shared, cache, settings, deps, removals });
   return recall;
 }

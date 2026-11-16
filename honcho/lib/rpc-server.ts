@@ -62,6 +62,9 @@ export const rpcInputs = {
   "conclusions.list": z.object({ query: z.string().max(2_000).optional(), scope: z.string().max(200).optional(), limit: z.number().int().min(1).max(1_000).optional() }),
   "conclusions.delete": z.object({ id: text(200) }),
   "conclusions.confirm": z.object({ id: text(200) }),
+  "conclusions.remove": z.object({ ids: z.array(text(200)).min(1).max(10) }),
+  "conclusions.undo": z.object({ undoToken: text(200) }),
+  "conclusions.edit": z.object({ id: text(200), content: z.string().trim().min(1).max(2_000) }),
   "peers.list": empty,
   "peers.rename": z.object({ providerId: text(200), peer: z.string().max(200) }),
   "privacy.get": empty,
@@ -120,6 +123,9 @@ export const rpcContract = defineRpcContract({
   "conclusions.list": method("conclusions.list"),
   "conclusions.delete": method("conclusions.delete"),
   "conclusions.confirm": method("conclusions.confirm"),
+  "conclusions.remove": method("conclusions.remove"),
+  "conclusions.undo": method("conclusions.undo"),
+  "conclusions.edit": method("conclusions.edit"),
   "peers.list": method("peers.list"),
   "peers.rename": method("peers.rename"),
   "privacy.get": method("privacy.get"),
@@ -233,6 +239,14 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
   const keys = createKeyService(bb, deps, services.settings);
   const groups = createGroupService(bb, deps, secrets, async () => compilePatterns((await readPrivacy(kv)).patterns), (group, ids) => { capture.groupForgotten?.(group); recall.forgetConclusions?.(ids); });
   const ok = { ok: true } as const;
+  /** The recall service's refusals (too late to undo, nothing to remove) reach the page as plain messages. */
+  const removal = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try { return await fn(); }
+    catch (error) {
+      if (error instanceof Error && error.name === "RemovalRefused") throw new experimental_PluginRpcRefusal({ code: "invalid", message: error.message });
+      throw error;
+    }
+  };
   /** Tells open pages that durable state changed; they refetch over rpc. */
   const changed = (what: string) => { try { bb.realtime.publish("changed", { what }); } catch { /* best effort */ } };
 
@@ -287,8 +301,12 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
     "health": () => capture.health(),
     "activity.list": (input) => deps.activity.list(input),
     "conclusions.list": (input) => recall.conclusions(input),
-    "conclusions.delete": async ({ id }) => { await recall.deleteConclusion(id); changed("conclusions"); return ok; },
+    // Q59: every removal from the page waits 10 s for Undo; delete is kept for older callers.
+    "conclusions.delete": async ({ id }) => { await removal(() => recall.removeConclusions([id])); changed("conclusions"); return ok; },
     "conclusions.confirm": async ({ id }) => { await recall.confirmConclusion(id); changed("conclusions"); return ok; },
+    "conclusions.remove": async ({ ids }) => { const ticket = await removal(() => recall.removeConclusions(ids)); changed("conclusions"); return ticket; },
+    "conclusions.undo": async ({ undoToken }) => { await removal(() => recall.undoRemoval(undoToken)); changed("conclusions"); return ok; },
+    "conclusions.edit": async ({ id, content }) => { const ticket = await removal(() => recall.editConclusion(id, content)); changed("conclusions"); return ticket; },
 
     "peers.list": () => listPeers(kv),
     "peers.rename": async ({ providerId, peer }) => {

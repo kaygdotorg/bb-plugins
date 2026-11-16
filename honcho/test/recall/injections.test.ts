@@ -42,7 +42,7 @@ describe("recall.injections (per-turn)", () => {
     const got = await s.recall.injections({ threadId: "thr_main" });
     expect(got).toEqual([{
       kind: "turn", at: 5_000, scope: "repo-one",
-      items: [{ content: "how do we deploy the api to staging", date: "2026-10-01", sourceThreadId: "thr_old", sourceTitle: "Deploy work" }],
+      items: [{ id: null, content: "how do we deploy the api to staging", date: "2026-10-01", sourceThreadId: "thr_old", sourceTitle: "Deploy work" }],
     }]);
     expect(JSON.stringify(got)).not.toContain("honcho_memory");
     expect(await s.recall.injections({ threadId: "thr_main", since: 6_000 })).toEqual([]);

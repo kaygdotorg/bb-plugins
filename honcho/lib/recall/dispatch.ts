@@ -51,7 +51,7 @@ export function registerDispatchPrefetch(bb: BbPluginApi, _deps: RecallDeps, rec
     };
     let memory = "";
     let count = 0;
-    let items: Array<{ content: string; date: string | null; sourceThreadId: string | null }> = [];
+    let items: Array<{ id: string | null; content: string; date: string | null; sourceThreadId: string | null }> = [];
     let scopeName: string | null = null;
     try {
       const redactor = await shared.gate.redactor();
@@ -74,7 +74,8 @@ export function registerDispatchPrefetch(bb: BbPluginApi, _deps: RecallDeps, rec
       const formatted = formatTurn(results, { peer, exclude });
       count = formatted.items.length;
       memory = formatted.memory ? redactor(formatted.memory).text : "";
-      items = formatted.items.map((i: TurnItem) => ({ ...i, content: redactor(i.content).text }));
+      // Per-turn hits are conversation excerpts, not conclusions: no id, so nothing offers to remove them.
+      items = formatted.items.map((i: TurnItem) => ({ ...i, id: null, content: redactor(i.content).text }));
     } catch (error) {
       deps.activity.record({ kind: "failure", threadId, summary: "per-turn recall search failed", error: error instanceof HonchoError ? `${error.kind}${error.status ? ` ${error.status}` : ""}` : `${(error as Error)?.name ?? "error"} ${String((error as Error)?.message ?? "").slice(0, 160)}` });
     }
