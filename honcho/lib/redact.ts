@@ -126,11 +126,43 @@ function extendCodes(text: string, end: number): number {
     end += m[0].length;
   }
 }
-/** "seed phrase: apple banana ...": the first word is already matched; five more lowercase words make a phrase. */
+/** "seed phrase: apple banana ...": the first word is already matched; five more lowercase words make a phrase.
+ * A run of 12+ words is cut to the longest BIP-39 length (12/15/18/21/24) so prose after the phrase stays;
+ * a shorter run only counts when it ends the clause (punctuation or end of line), not mid-sentence. */
 function seedWords(text: string, from: number): number {
   const m = /^(?:[ \t]+[a-z]{3,10}){5,23}/.exec(text.slice(from, from + 400));
-  return m ? from + m[0].length : from;
+  if (!m) return from;
+  const words = m[0].match(/[ \t]+[a-z]+/g)!;
+  const total = words.length + 1;
+  if (total >= 12) {
+    const keep = [24, 21, 18, 15, 12].find(n => n <= total)! - 1;
+    return from + words.slice(0, keep).join("").length;
+  }
+  return /^[ \t]*(?:[.,;:!?)\]}]|\r?\n|$)/.test(text.slice(from + m[0].length)) ? from + m[0].length : from;
 }
+
+// Postal addresses (Q61). Street words are capitalised and joined by single spaces, the number
+// must not follow a path, URL, identifier, version or port character, and the street type is a
+// whole word, so "4 Drive bays", "8 GB drive", "300 ms", "line 12 Dr" and "100 Main" stay.
+const STREET_TYPE = String.raw`(?:Street|St|Avenue|Ave|Av|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Way|Court|Ct|Place|Pl|Terrace|Ter|Crescent|Cres|Close|Square|Sq|Parkway|Pkwy|Highway|Hwy|Circle|Cir|Trail|Trl|Row|Mews|Gardens|Grove|Hill|Walk|Alley|Plaza|Path)`;
+const NAME_WORD = String.raw`(?!(?:Hard|Solid|Flash|Thumb|External|Internal|Network|Optical|Disk|Tape|Virtual|Shared|Mapped|Removable|System|Boot|Backup|Test|Code|Data)\b)(?:[A-Z][a-zà-ÿ'’]+|\d{1,3}(?:st|nd|rd|th)|[NSEW]|[NS][EW])`;
+const UNIT = String.raw`(?:,?[ ](?:Apt|Apartment|Suite|Ste|Unit|Flat|Floor|Fl|#)\.?[ ]?#?[A-Za-z\d-]{1,6}\b)`;
+const POSTCODE = String.raw`(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z][ ]?\d[A-Z]\d|[A-Z]{1,2}\d[A-Z\d]?[ ]\d[A-Z]{2})(?![\w-])`;
+const CITY = String.raw`(?:[A-Z][a-zà-ÿ'’-]+(?:[ ][A-Z][a-zà-ÿ'’-]+){0,2})`;
+/** ", Springfield, IL 62704", ", London SW1A 2AA", ", Toronto, ON M5V 2T6", ", 75002 Paris". */
+const ADDRESS_TAIL = String.raw`(?:${UNIT}?(?:,[ ](?:[A-Z]{2}[ ]${POSTCODE}|${POSTCODE}(?:[ ]${CITY})?|${CITY}|[A-Z]{2}\b)|[ ]${POSTCODE}){0,4})`;
+const NUM = String.raw`(?<![\w./:#@\-])\d{1,6}[A-Za-z]?(?:-\d{1,4})?`;
+const ADDRESS_RES = [
+  // US/CA/UK/AU: "221B Baker Street", "1600 Pennsylvania Ave NW, Washington, DC 20500".
+  new RegExp(String.raw`${NUM}[ ](?:${NAME_WORD}[ ]){1,4}${STREET_TYPE}\b\.?(?:[ ](?:NW|NE|SW|SE|N|S|E|W)\b)?${ADDRESS_TAIL}`, "g"),
+  // German: "Hauptstraße 5", "Berliner Str. 12a, 10115 Berlin".
+  new RegExp(String.raw`(?<![\w./-])(?:[A-ZÄÖÜ][a-zäöüß]+(?:straße|strasse|str\.|weg|platz|allee|gasse|ring|damm)|[A-ZÄÖÜ][a-zäöüß]+[ ](?:Straße|Strasse|Str\.|Weg|Platz|Allee|Gasse))[ ]\d{1,4}[a-z]?(?![\w.:/-])${ADDRESS_TAIL}`, "g"),
+  // French: "12 rue de la Paix, 75002 Paris"; Spanish/Italian: "Calle de Alcalá 45".
+  new RegExp(String.raw`${NUM},?[ ](?:rue|avenue|boulevard|bd|place|chemin|allée|impasse|quai|cours|via|viale|piazza)(?:[ ](?:(?:de|du|des|la|le|les|del|della|di)[ ]|l'|d')*[A-ZÀ-Ý][\wà-ÿ'’-]+){1,4}${ADDRESS_TAIL}`, "g"),
+  new RegExp(String.raw`(?<![\w./-])(?:Calle|Avenida|Paseo|Plaza|Carrer|Rua|Via|Piazza)(?:[ ](?:(?:de|del|la|las|los|da|do|di|della)[ ])*[A-ZÀ-Ý][\wà-ÿ'’-]+){1,4},?[ ](?:n[º°o]\.?[ ]?)?\d{1,4}(?![\w.:/-])${ADDRESS_TAIL}`, "g"),
+];
+/** "my address is …", "I live at …", "ship to …": the rest of the sentence, when it has a number. */
+const ADDRESS_LEAD = /\b(?:my\s+(?:home\s+|postal\s+|mailing\s+|street\s+|shipping\s+|billing\s+)?address\s+is|I\s+live\s+at|(?:please\s+)?(?:ship|send|deliver|mail)\s+(?:it\s+|them\s+|this\s+)?to)\s*:?[ \t]+([^\n]{4,200}?)(?=(?<!\b(?:St|Ave|Av|Rd|Dr|Blvd|Ln|Ct|Pl|Apt|Ste|Str|No|Sq))[.!?](?:\s|$)|\n|$)/gi;
 
 /** Card number prefixes and lengths (Visa, Mastercard, Amex, Discover, JCB, Diners), then Luhn. */
 function cardNumber(digits: string): boolean {
@@ -303,6 +335,13 @@ export function redact(text: string, options: RedactionOptions = {}): RedactionR
     }
     spans.push([start, end]);
   }
+  // Street addresses and "my address is ..." lead-ins.
+  for (const re of ADDRESS_RES) collect(re);
+  // A lead-in value must read like an address: a house number before a word, and a comma, a
+  // street type or a postcode, so "ship to prod in 2 days" or "send it to 3 people" stay.
+  collect(ADDRESS_LEAD, 1, v => /(?<![\w.:])\d{1,6}[A-Za-z]?,?\s+\p{L}|\p{L}\s+\d{1,5}\b/u.test(v)
+    && (/,/.test(v) || new RegExp(String.raw`\b${STREET_TYPE}\b|${POSTCODE}|\b(?:rue|calle|stra(?:ß|ss)e|str\.)`, "i").test(v))
+    && !/[\/\\=<>{}\[\]`|]|:\d|https?:/.test(v));
   // US social security numbers.
   collect(/(?<![\d-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\d-])/g);
   // Payment card numbers: known brand prefix, plausible length, Luhn-valid; single spaces or dashes between digits.

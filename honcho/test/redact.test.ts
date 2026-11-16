@@ -136,8 +136,8 @@ describe("natural-language secrets: wifi, door codes, recovery material, ssn, ca
     expect(redact("record 123-45-6789 is on file").text).toBe(`record ${REDACTED} is on file`);
     for (const text of ["000-12-3456", "666-12-3456", "900-12-3456", "123-00-4567", "123-45-0000", "2026-11-15", "1234-56-7890"]) expect(redact(text).count).toBe(0);
   });
-  it("leaves postal addresses alone", () => {
+  it("redacts postal addresses (Q61)", () => {
     const text = "I live at 221 Baker Street, London NW1 6XE, flat 4";
-    expect(redact(text)).toEqual({ text, count: 0 });
+    expect(redact(text)).toEqual({ text: `I live at ${REDACTED}`, count: 1 });
   });
 });
