@@ -60,7 +60,8 @@ describe("rpc server", () => {
     await call("backfill.start", {});
     await call("backfill.stop");
     await call("activity.list", { limit: 5 });
-    expect(calls.map((c) => c[0])).toEqual(["setPaused", "deleteConclusion", "confirmConclusion", "harness.connect", "harness.handOver", "harness.undo", "start", "stop", "activity.list"]);
+    expect(await call("capture.flush", {})).toEqual({ ok: true });
+    expect(calls.map((c) => c[0])).toEqual(["setPaused", "deleteConclusion", "confirmConclusion", "harness.connect", "harness.handOver", "harness.undo", "start", "stop", "activity.list", "flushNow"]);
     expect(calls[0]).toEqual(["setPaused", { kind: "thread", id: "t1" }, true]);
   });
 

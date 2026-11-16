@@ -21,15 +21,17 @@ const calls = (slot: Awaited<ReturnType<typeof page>>, method: string) => slot.i
 describe("tabs", () => {
   it("opens another tab through the panel route", async () => {
     const slot = await page("", { "activity.list": () => [] });
-    fireEvent.click(slot.getByRole("tab", { name: "privacy" }));
-    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", path: "memory" });
+    expect(slot.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Home", "Memories", "Groups", "Settings"]);
+    expect(slot.getByRole("tab", { name: "Home" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(slot.getByRole("tab", { name: "Settings" }));
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", path: "memory", options: { subPath: "settings" } });
   });
 });
 
 describe("activity", () => {
   it("shows empty, then rows with counts, flags and a thread link", async () => {
     const empty = await page("activity", { "activity.list": () => [] });
-    expect(await empty.findByText("nothing yet")).toBeTruthy();
+    expect(await empty.findByText("Nothing yet")).toBeTruthy();
     empty.lifecycle.unmount();
     const slot = await page("activity", {
       "labels.get": () => ({ threads: { t9: "Fix the login bug" }, projects: {} }),
@@ -40,7 +42,7 @@ describe("activity", () => {
     });
     expect(await slot.findByText("uploaded a batch")).toBeTruthy();
     expect(slot.getByText("4 messages · 2 hidden")).toBeTruthy();
-    expect(slot.getByText("with thinking")).toBeTruthy();
+    expect(slot.getByText("With thinking")).toBeTruthy();
     fireEvent.click(await slot.findByLabelText("open chat Fix the login bug"));
     expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "t9" });
   });
@@ -111,7 +113,7 @@ describe("plain words", () => {
     expect(await slot.findByText("looked up 5 memories for a message")).toBeTruthy();
     expect(slot.getByText("gave the assistant memory for group personal")).toBeTruthy();
     expect(slot.queryByText(/seq|harness|scope/)).toBeNull();
-    expect(slot.getByText("show problems only")).toBeTruthy();
+    expect(slot.getByText("Show problems only")).toBeTruthy();
     slot.lifecycle.unmount();
     const privacy = await page("privacy", { "privacy.get": () => ({ denyRemotes: [], denyPaths: [], patterns: [] }), "pause.list": () => [] });
     expect(await privacy.findByText(/patterns \(advanced\)/)).toBeTruthy();
@@ -259,7 +261,11 @@ describe("badge", () => {
   it("shows on auth failure, tripwire, and an item older than 10 minutes", async () => {
     expect((await badge({ authFailing: true }))()).toMatchObject({ tone: "critical" });
     expect((await badge({ tripwire: "claude-honcho session found" }))()).toMatchObject({ tone: "critical" });
-    expect((await badge({ queued: 3, oldestPendingAt: Date.now() - 11 * 60_000 }))()).toMatchObject({ tone: "warning", count: 3 });
+    const stuck = (await badge({ queued: 3, oldestPendingAt: Date.now() - 11 * 60_000 }))() as Record<string, unknown>;
+    expect(stuck).toMatchObject({ tone: "warning", label: "Memory: 3 messages have waited more than 10 minutes to be saved." });
+    // a dot: neither count nor text
+    expect(stuck.count).toBeUndefined();
+    expect(stuck.text).toBeUndefined();
   });
 });
 

@@ -55,6 +55,7 @@ export const rpcInputs = {
   "pause.set": z.object({ kind: z.enum(["thread", "project"]), id: text(2_000), paused: z.boolean() }),
   "pause.list": empty,
   "health": empty,
+  "capture.flush": empty,
   "activity.list": z.object({
     limit: z.number().int().min(1).max(1_000).optional(), threadId: text(200).optional(),
     kinds: z.array(z.enum(["upload", "recall", "tool", "delete", "backfill", "harness", "failure"])).max(7).optional(),
@@ -116,6 +117,7 @@ export const rpcContract = defineRpcContract({
   "pause.set": method("pause.set"),
   "pause.list": method("pause.list"),
   "health": method("health"),
+  "capture.flush": method("capture.flush"),
   "activity.list": method("activity.list"),
   "conclusions.list": method("conclusions.list"),
   "conclusions.delete": method("conclusions.delete"),
@@ -285,6 +287,8 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
     "pause.set": async ({ kind, id, paused }) => { await capture.setPaused({ kind, id }, paused); changed("pause"); return ok; },
     "pause.list": () => capture.pauses(),
     "health": () => capture.health(),
+    // Started, not awaited: a flush can run for as long as the uploads take. Each upload signals on its own.
+    "capture.flush": () => { void capture.flushNow().catch(() => undefined); return ok; },
     "activity.list": (input) => deps.activity.list(input),
     "conclusions.list": (input) => recall.conclusions(input),
     "conclusions.delete": async ({ id }) => { await recall.deleteConclusion(id); changed("conclusions"); return ok; },

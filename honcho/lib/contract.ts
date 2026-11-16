@@ -195,6 +195,8 @@ export interface RpcMethods {
   "pause.set": [{ kind: "thread" | "project"; id: string; paused: boolean }, { ok: true }];
   "pause.list": [{}, Awaited<ReturnType<CaptureService["pauses"]>>];
   "health": [{}, Awaited<ReturnType<CaptureService["health"]>>];
+  /** Retry waiting uploads now instead of at their next backoff (Home's "Try again now"). */
+  "capture.flush": [{}, { ok: true }];
   "activity.list": [{ limit?: number; threadId?: string; kinds?: ActivityKind[] }, ActivityEntry[]];
   "conclusions.list": [{ query?: string; scope?: string; limit?: number }, ConclusionView[]];
   "conclusions.delete": [{ id: string }, { ok: true }];
