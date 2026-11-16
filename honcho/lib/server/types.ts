@@ -9,6 +9,8 @@ export interface ServiceState {
   active: "active" | "inactive" | "failed" | "activating" | "unknown";
   enabled: boolean | null;
   since: string | null;
+  /** systemd scope of the unit: system, or the login's user manager (rootless podman). null: not a systemd unit. */
+  scope?: "system" | "user" | null;
 }
 
 export interface ServerProfile {
@@ -25,10 +27,37 @@ export interface ServerProfile {
   updater: { command: string; enabled: boolean } | null;
   diskFreeBytes: number | null;
   probedAt: string;
+  /** Size of the disk diskFreeBytes is measured on, for the percentage rule. */
+  diskTotalBytes?: number | null;
+  /** The app or data directory the disk numbers are for. */
+  diskPath?: string | null;
+  /** The login the probe ran as on the server. */
+  user?: string | null;
+  /** The port the API listens on, on the server's loopback. */
+  apiPort?: number | null;
+  /** GET /health on the server's own API port answered 200. null when it wasn't tried. */
+  apiHealthy?: boolean | null;
+  /** The processing queue, where the server shows it without a key. null: the plugin's learning.get covers it. */
+  queue?: ServerQueue | null;
+  /** The server's own health check result (hd02: /var/lib/honcho/health/memory.json). */
+  healthCheck?: { ok: boolean; checkedAt: string | null; warnings: string[] } | null;
 }
 
-export type ServerProblemKind = "service-down" | "failed-jobs" | "health-failing" | "updates-off" | "low-disk" | "unreachable";
-export interface ServerProblem { kind: ServerProblemKind; text: string; fix: { label: string; action: string } | null }
+export interface ServerQueue {
+  pending: number | null;
+  /** Jobs that failed since the server's cut-over (hd02's health check counts these). */
+  failed: number | null;
+  /** Failed jobs from before the cut-over, kept for review; not a current problem. */
+  historicalFailed: number | null;
+  source: "health-check" | "database" | "api";
+}
+
+export type ServerProblemKind = "service-down" | "failed-jobs" | "health-failing" | "updates-off" | "low-disk" | "unreachable" | "update-failed";
+/**
+ * `fix.action` is one of: `restart:<role>` or `restart:all`, `upgrade`, `backup`, `logs:<role>`, `settings`.
+ * `tone` (critical | warning) orders Home's list; a missing tone reads as warning.
+ */
+export interface ServerProblem { kind: ServerProblemKind; text: string; fix: { label: string; action: string } | null; tone?: "critical" | "warning"; role?: ServiceState["role"] }
 
 /** A planned change (Q67): shown first, confirmed, then run with a live step log. */
 export interface PlanStep { id: string; title: string; detail?: string }
@@ -46,7 +75,13 @@ export interface ChangePlan {
   expiresAt: string;
 }
 export interface StepLog { stepId: string; status: "pending" | "running" | "done" | "failed" | "skipped"; output: string }
-export interface ChangeRun { planId: string; status: "running" | "done" | "failed" | "rolled-back"; steps: StepLog[]; startedAt: string; endedAt: string | null }
+export interface ChangeRun {
+  planId: string; status: "running" | "done" | "failed" | "rolled-back"; steps: StepLog[]; startedAt: string; endedAt: string | null;
+  /** The plan's kind and title, so a run from the history reads on its own. */
+  kind?: ChangePlan["kind"]; title?: string;
+  /** Plain-words reason when it failed. */
+  error?: string | null;
+}
 
 /**
  * One kind of planned change. The change engine (lib/server/changes.ts, ops slice)
@@ -79,6 +114,20 @@ export interface ChangeHandler<I = unknown> {
   plan(input: I, profile: ServerProfile): Omit<ChangePlan, "id" | "createdAt" | "expiresAt">;
   /** Runs one step; throws to fail it. */
   run(stepId: string, input: I, ctx: ChangeContext): Promise<void>;
-  /** Undoes completed steps after a failure, newest first. */
+  /** Undoes completed steps after a failure. `completed` lists the done steps newest first. */
   rollback?(input: I, ctx: ChangeContext, completed: string[]): Promise<void>;
 }
+
+/** server.get: the managed server, its problems, and the change running on it. */
+export interface ServerView {
+  /** The `serverSsh` setting; "" when no server is managed. */
+  target: string;
+  profile: ServerProfile | null;
+  problems: ServerProblem[];
+  error: string | null;
+  /** The change running on this server now, if any. */
+  running: ChangeRun | null;
+}
+
+/** server.logs: one service's journal tail, already redacted. */
+export interface ServerLogs { role: ServiceState["role"]; unit: string; text: string; lines: number; redactions: number }

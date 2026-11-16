@@ -135,6 +135,18 @@ describe("settings.set and settings.reset", () => {
     expect(stored.hookBudgetMs).toBe(DEFAULT_HOOK_BUDGET_MS);
   });
 
+  it("takes a server login only as user@host, a host name or local", async () => {
+    const { service, settings, byKey } = await setup({});
+    expect((await byKey()).serverSsh).toMatchObject({ label: "Server login (SSH)", value: null, source: "default" });
+    for (const bad of ["-oProxyCommand=x", "root@host; rm", "a b", "user@"]) await expect(service.set("serverSsh", bad)).rejects.toThrow(/user@host/);
+    expect((await settings.get()).serverSsh).toBeUndefined();
+    await service.set("serverSsh", " root@srv1 ");
+    expect((await byKey()).serverSsh).toMatchObject({ value: "root@srv1", source: "bb" });
+    await service.set("serverSsh", "local");
+    await service.set("serverSsh", "");
+    expect((await byKey()).serverSsh).toMatchObject({ value: null, source: "default" });
+  });
+
   it("sends the key through the tested key replacement, never a plain write", async () => {
     const { service, replaceKey } = await setup({ baseUrl: "https://honcho.example.org" });
     const after = await service.set("apiKey", BB_KEY);

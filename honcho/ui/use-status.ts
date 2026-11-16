@@ -1,6 +1,6 @@
 // One shared memory-status poll for the page's whole plugin scope. The sidebar badge, the title bar
 // and Home all read the same store, so together they cost one health read per signal, and one
-// health + connection test + learning read every POLL_MS.
+// health read every POLL_MS, and a connection test, learning and server read every other one.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useRealtime, useRealtimeConnectionState } from "@get-bb/plugin-sdk/app";
 import { useMemoryRpc, useNow, type Rpc } from "./data";
@@ -8,8 +8,8 @@ import { EMPTY_SNAPSHOT, deriveStatus, type MemoryStatus, type Snapshot } from "
 
 export const POLL_MS = 30_000;
 
-type Part = "health" | "test" | "learning";
-const ALL: readonly Part[] = ["health", "test", "learning"];
+type Part = "health" | "test" | "learning" | "server";
+const ALL: readonly Part[] = ["health", "test", "learning", "server"];
 
 export interface StatusStore {
   get(): Snapshot;
@@ -37,6 +37,7 @@ export function createStatusStore(rpc: Rpc, pollMs = POLL_MS): StatusStore {
     try {
       if (part === "health") set({ health: await rpc.call("health", {}), healthError: null });
       else if (part === "test") set({ test: await rpc.call("connection.test", {}) });
+      else if (part === "server") set({ server: await rpc.call("server.get", {}) });
       else set({ learning: await rpc.call("learning.get", {}) });
     } catch (e) {
       // Health failing means the plugin itself can't answer. The other two keep their last value.
@@ -62,7 +63,7 @@ export function createStatusStore(rpc: Rpc, pollMs = POLL_MS): StatusStore {
         for (const p of ALL) run(p);
         // Health is local; the connection test and learning reach the server, so they run every other tick.
         let tick = 0;
-        timer = setInterval(() => { tick++; run("health"); if (tick % 2 === 0) { run("test"); run("learning"); } }, pollMs);
+        timer = setInterval(() => { tick++; run("health"); if (tick % 2 === 0) { run("test"); run("learning"); run("server"); } }, pollMs);
       }
       return () => {
         listeners.delete(listener);
@@ -89,6 +90,7 @@ function storeFor(rpc: Rpc): StatusStore {
 function partsFor(payload: unknown): readonly Part[] {
   const what = (payload as { what?: unknown } | null)?.what;
   if (what === "learning") return ["learning"];
+  if (what === "server") return ["server"];
   if (what === "keys" || what === "connection" || what === "settings") return ALL;
   return ["health"];
 }

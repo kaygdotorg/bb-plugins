@@ -2,6 +2,7 @@
 // derive from one Snapshot (see use-status.ts), so they never disagree.
 import type { ExperimentalBadge } from "@get-bb/plugin-sdk/app";
 import type { HarnessState, RpcMethods } from "../lib/contract";
+import type { ServerView } from "../lib/server/types";
 import { STALE_MS, plural } from "./format";
 
 export type Health = RpcMethods["health"][1];
@@ -14,6 +15,8 @@ export interface Snapshot {
   healthError: string | null;
   test: ConnectionTest | null;
   learning: Learning | null;
+  /** The server bb looks after (server.get); absent or null while unknown or not managed. */
+  server?: ServerView | null;
 }
 
 export const EMPTY_SNAPSHOT: Snapshot = { health: null, healthError: null, test: null, learning: null };
@@ -26,9 +29,11 @@ export type Fix =
   | { kind: "thread"; label: string; threadId: string }
   | { kind: "flush"; label: string }
   | { kind: "connect"; label: string }
-  | { kind: "handOver"; label: string };
+  | { kind: "handOver"; label: string }
+  /** A server problem's fix: `restart:<role>`, `upgrade`, `backup`, `logs:<role>` or `settings` (ui/server.tsx fixAction). */
+  | { kind: "server"; label: string; action: string };
 
-export type ProblemId = "login" | "offline" | "tripwire" | "stuck";
+export type ProblemId = "login" | "offline" | "tripwire" | "stuck" | `server:${string}`;
 export interface Problem { id: ProblemId; tone: "critical" | "warning"; sentence: string; fix: Fix }
 
 export type OverallState = "checking" | "unavailable" | "login" | "offline" | "saving";
@@ -74,7 +79,15 @@ export function deriveProblems(s: Snapshot, now: number): Problem[] {
     const n = Math.max(1, h.queued);
     out.push({ id: "stuck", tone: "warning", sentence: `${plural(n, "message")} ${n === 1 ? "has" : "have"} waited more than 10 minutes to be saved.`, fix: { kind: "flush", label: "Try again now" } });
   }
-  return out;
+  // The server bb looks after (Q63): each problem with its one fix; without a fix, its logs or the setting.
+  for (const p of s.server?.problems ?? []) {
+    out.push({
+      id: `server:${p.kind}:${p.role ?? ""}`, tone: p.tone ?? "warning", sentence: p.text,
+      fix: p.fix ? { kind: "server", label: p.fix.label, action: p.fix.action } : { kind: "settings", label: "Open server settings", section: "server" },
+    });
+  }
+  // Most urgent first, keeping each tone's order.
+  return [...out.filter((p) => p.tone === "critical"), ...out.filter((p) => p.tone !== "critical")];
 }
 
 export function deriveStatus(s: Snapshot, now: number): MemoryStatus {
