@@ -1,6 +1,7 @@
 import { definePluginApp, experimental_THREAD_INFO_ROW_GROUPS as ROW_GROUPS } from "@get-bb/plugin-sdk/app";
 import { FromHoncho } from "./ui/from-honcho";
 import { useMemoryBadge } from "./ui/badge";
+import { MemoryHeader } from "./ui/home";
 import { MemoryPage } from "./ui/page";
 import { MEMORY_PATH, ThreadInfoStatusRow, ThreadMemorySection, ThreadStatusRow, ThreadStatusSegment, useSegmentVisible } from "./ui/thread";
 
@@ -12,6 +13,7 @@ export default definePluginApp((app) => {
     path: MEMORY_PATH,
     component: MemoryPage,
     experimental_useBadge: useMemoryBadge,
+    headerContent: MemoryHeader,
   });
   app.slots.experimental_messageMetadata({ id: "from-honcho", placement: "above", component: FromHoncho });
   app.slots.experimental_threadInfoRow({ id: "memory-status", group: ROW_GROUPS.lifecycle, order: 90, component: ThreadInfoStatusRow });

@@ -1,18 +1,13 @@
 import type { ExperimentalBadge } from "@get-bb/plugin-sdk/app";
-import { useRemote } from "./data";
-import { STALE_MS } from "./format";
-import { useNow } from "./data";
+import { badgeFor } from "./status";
+import { useMemoryStatus } from "./use-status";
 
-/** Quiet unless something needs you: auth failing, a tripwire hit, or an upload stuck 10+ minutes. */
+/**
+ * A dot on the Memory sidebar entry, only when something needs you: the login is rejected, the
+ * server is unreachable, saving has been stuck 10+ minutes, or the tripwire fired. Retries never
+ * flash it. It shares Home's and the title bar's status store, and never throws.
+ */
 export function useMemoryBadge(): ExperimentalBadge | null {
-  const health = useRemote("health", {}, { pollMs: 30_000 });
-  const now = useNow(30_000);
-  const h = health.data;
-  if (!h) return null;
-  if (h.authFailing) return { tone: "critical", text: "auth", label: "memory: the memory server rejected the key" };
-  if (h.tripwire) return { tone: "critical", text: "check", label: "memory: the old honcho plugin is still saving one chat. it stops by itself after that chat restarts" };
-  if (h.oldestPendingAt !== null && now - h.oldestPendingAt > STALE_MS) {
-    return { tone: "warning", count: Math.max(1, h.queued), label: `memory: ${h.queued} messages are waiting to be saved` };
-  }
-  return null;
+  const { status } = useMemoryStatus();
+  try { return badgeFor(status); } catch { return null; }
 }

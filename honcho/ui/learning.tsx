@@ -1,18 +1,33 @@
 import { useAction, useMemoryRpc, useRemote } from "./data";
-import { Button, Card, Section } from "./primitives";
+import { learningCount, type Learning } from "./status";
+import { Button } from "./primitives";
 
-export function LearningStatus() {
-  const state = useRemote("learning.get", {}, { pollMs: 60_000, live: false });
+export function learningLine(learning: Learning | null): string {
+  const n = learningCount(learning);
+  return n === null ? "Checking what's still learning…" : n > 0 ? `Still learning (${n.toLocaleString()})` : "Up to date";
+}
+
+export function lastRunLine(learning: Learning | null): string {
+  if (!learning) return "";
+  return learning.lastRun ? `Last consolidated ${new Date(learning.lastRun.at).toLocaleString()} · ${learning.lastRun.status}` : "Not consolidated yet";
+}
+
+/** "Still learning (N)" with "Consolidate now" and the last run. Data comes from the caller's status store. */
+export function LearningRow({ learning, onChanged }: { learning: Learning | null; onChanged(): void }) {
   const rpc = useMemoryRpc();
   const action = useAction();
-  const s = state.data;
-  return <Section title="Learning"><Card className="space-y-2 p-3">
-    <p className="text-xs">{s ? s.pending + s.inProgress > 0 ? `Still learning · ${s.pending + s.inProgress} tasks remaining` : "Memory is up to date" : state.error ? "Learning status is unavailable" : "Checking learning status…"}</p>
-    {s?.lastRun ? <p className="text-xs text-muted-foreground">Last consolidation: {new Date(s.lastRun.at).toLocaleString()} · {s.lastRun.status}</p> : <p className="text-xs text-muted-foreground">No consolidation recorded yet.</p>}
-    <p className="text-xs text-muted-foreground">Consolidation combines related conclusions into longer-term memory.</p>
-    <Button disabled={!!action.busy || !s} onClick={() => void action.run("consolidate", async () => { await rpc.call("learning.consolidate", {}); await state.refetch(); })}>Consolidate now</Button>
-    {action.error ? <p role="alert" className="text-xs text-destructive">{action.error}</p> : null}
-  </Card></Section>;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm leading-5" title="Memory works through new messages in the background before they show up as memories.">{learningLine(learning)}</p>
+        <p className="text-xs text-muted-foreground" title="Consolidating combines related memories into longer-term ones.">{lastRunLine(learning)}</p>
+      </div>
+      <Button disabled={!!action.busy || !learning} onClick={() => void action.run("consolidate", async () => { await rpc.call("learning.consolidate", {}); onChanged(); })}>
+        {action.busy ? "Consolidating…" : "Consolidate now"}
+      </Button>
+      {action.error ? <p role="alert" className="w-full text-xs text-destructive">{action.error}</p> : null}
+    </div>
+  );
 }
 
 export function ChatSummary({ threadId }: { threadId: string }) {
