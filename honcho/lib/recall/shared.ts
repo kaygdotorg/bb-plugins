@@ -144,6 +144,8 @@ export interface RecallShared {
   peerName: string | null;
   /** Drops the cached peer card and scope summaries and refreshes them. Set by the recall service; a no-op before. */
   invalidateMemory: () => Promise<void>;
+  /** Conclusion ids waiting to be removed (Q59): hidden from every read. Set by the recall service; empty before. */
+  hidden: () => Set<string>;
   client(): Promise<{ client: HonchoClient; peer: string }>;
 }
 
@@ -163,7 +165,7 @@ export function recallShared(bb: BbPluginApi, deps: Deps, ports: RecallPorts = {
     // Without a resolver from server.ts (unit tests), capture's resolver over this bb.
     scopes: new ScopeResolver(portsRef, thread => (portsRef.resolveScope ?? (fallback ??= createScopeResolver(bb)))(thread)),
     gate: new PrivacyGate(bb, deps, portsRef),
-    host, ports: portsRef, peerName: null, invalidateMemory: async () => undefined,
+    host, ports: portsRef, peerName: null, invalidateMemory: async () => undefined, hidden: () => new Set(),
     async client() {
       const [client, config] = await Promise.all([deps.client(), deps.config()]);
       state.peerName = config.config.peerName;

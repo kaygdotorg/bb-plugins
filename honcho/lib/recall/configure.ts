@@ -55,7 +55,8 @@ export function registerConfigure(bb: BbPluginApi, _deps: RecallDeps, recall: Re
       const entry = snap.scopes.get(scope);
       const marks = shared.store.agentWrittenInScope(scope);
       const byId = new Map(snap.recent.map(c => [c.id, c]));
-      const agentNotes = marks.flatMap(m => { const c = byId.get(m.id); return c ? [{ content: c.content, confirmed: m.confirmed }] : []; });
+      const hidden = shared.hidden();
+      const agentNotes = marks.flatMap(m => { const c = byId.get(m.id); return c && !hidden.has(c.id) ? [{ id: c.id, content: c.content, confirmed: m.confirmed }] : []; });
       instructions = buildInstructions({
         peer: snap.peer ?? "user", card: snap.card, scope, scopeSummary: entry?.summary ?? null,
         agentNotes, stale: snap.stale, refreshedAt: snap.lastSuccess,
@@ -67,9 +68,10 @@ export function registerConfigure(bb: BbPluginApi, _deps: RecallDeps, recall: Re
           const lines = [
             ...split.card, ...split.directives.map(d => `directive: ${d}`),
             ...(entry?.summary?.trim() ? entry.summary.trim().split("\n") : []),
-            ...agentNotes.map(n => `[agent-written] ${n.content}`),
           ].map(l => redactNow(neutralize(l).replace(/\s+/g, " ").trim()).slice(0, 600)).filter(Boolean).slice(0, 80);
-          shared.store.saveSessionInjection(ctx.thread.id, Date.now(), scope, lines);
+          // Agent notes are conclusions: kept as items with their ids, so the chat's memory row can correct them.
+          const notes = agentNotes.map(n => ({ id: n.id, content: redactNow(neutralize(n.content).replace(/\s+/g, " ").trim()).slice(0, 600), date: null, sourceThreadId: null })).filter(n => n.content);
+          shared.store.saveSessionInjection(ctx.thread.id, Date.now(), scope, lines, notes);
         } catch { /* the block is optional; never break a session build */ }
         deps.activity.record({ kind: "recall", threadId: ctx.thread.id, summary: `gave the agent its background memory (group ${scope}${contextThreadId !== ctx.thread.id ? ", from parent thread" : ""}${snap.stale ? ", stale" : ""})` });
       }

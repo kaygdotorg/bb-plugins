@@ -12,9 +12,9 @@ const msg = (id: string, createdAt: number, role: "user" | "assistant" = "user",
   (role === "user" ? { id, threadId: "t1", createdAt, turnId, role, initiator: "user" } : { id, threadId: "t1", createdAt, turnId, role }) as never;
 const turn = (at: number, patch: Partial<MemoryInjection> = {}): MemoryInjection => ({
   kind: "turn", at, scope: "bb-plugins", items: [
-    { content: "prefers small commits", date: "2026-11-01", sourceThreadId: "t9", sourceTitle: "release notes" },
-    { content: "uses vitest", date: null, sourceThreadId: null, sourceTitle: null },
-    { content: "lowercase copy", date: null, sourceThreadId: null, sourceTitle: null },
+    { id: null, content: "prefers small commits", date: "2026-11-01", sourceThreadId: "t9", sourceTitle: "release notes" },
+    { id: null, content: "uses vitest", date: null, sourceThreadId: null, sourceTitle: null },
+    { id: null, content: "lowercase copy", date: null, sourceThreadId: null, sourceTitle: null },
   ], ...patch,
 });
 const session = (at: number): MemoryInjection => ({ kind: "session", at, scope: "bb-plugins", items: [], card: ["peer card: kayg", "directive: be brief"] });
@@ -118,6 +118,24 @@ describe("from honcho chip", () => {
     expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", path: "memory" });
   });
 
+  it("offers Wrong? only on items with a conclusion id; Remove shows Removed · Undo", async () => {
+    const withNote: MemoryInjection = { ...session(T0 + 1000), items: [{ id: "con_1", content: "uses zsh", date: null, sourceThreadId: null, sourceTitle: null }] };
+    const r = await registration();
+    const slot = await renderSlot({ component: () => <>{[msg("a", T0), msg("r", T0 + 3000, "assistant")].map((m, n) => <r.component key={n} message={m as never} />)}</> }, {}, {
+      rpc: { "recall.injections": () => [withNote, turn(T0 + 2000)], "conclusions.remove": () => ({ undoToken: "tok", dueAt: Date.now() + 10_000 }), "conclusions.undo": () => ({ ok: true }) },
+    });
+    fireEvent.click(await slot.findByText(/Recalled 3 memories/));
+    expect(slot.getByText("Background memory")).toBeTruthy();
+    expect(slot.getByText("uses zsh")).toBeTruthy();
+    expect(slot.getAllByText("Wrong?")).toHaveLength(1); // the turn excerpts have no id
+    fireEvent.click(slot.getByText("Wrong?"));
+    fireEvent.click(slot.getByText("Remove"));
+    expect(await slot.findByText("Removed")).toBeTruthy();
+    fireEvent.click(slot.getByText("Undo"));
+    await waitFor(() => expect(slot.inspection.rpcCalls.some((c) => c.method === "conclusions.undo")).toBe(true));
+    expect(await slot.findByText("Wrong?")).toBeTruthy();
+  });
+
   it("session only", async () => {
     const slot = await mount([msg("a", T0), msg("r", T0 + 3000, "assistant")], [session(T0 + 1000)]);
     fireEvent.click(await slot.findByText("Used memory"));
@@ -126,7 +144,7 @@ describe("from honcho chip", () => {
   });
 
   it("turn only, collapsed by default", async () => {
-    const slot = await mount([msg("a", T0), msg("r", T0 + 3000, "assistant")], [turn(T0 + 2000, { items: [{ content: "one", date: null, sourceThreadId: null, sourceTitle: null }] })]);
+    const slot = await mount([msg("a", T0), msg("r", T0 + 3000, "assistant")], [turn(T0 + 2000, { items: [{ id: null, content: "one", date: null, sourceThreadId: null, sourceTitle: null }] })]);
     expect(await slot.findByText("Recalled 1 memory")).toBeTruthy();
     expect(slot.queryByText("one")).toBeNull();
   });

@@ -207,7 +207,7 @@ describe("content-free outbox", () => {
   it("contains no message/content columns", () => {
     const { db } = setup();
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>;
-    expect(tables.map(t => t.name).sort()).toEqual(["cursors", "fork_sources", "group_pauses", "harness_writes", "honcho_migrations", "in_flight", "leases", "meta", "pause_ranges", "provider_threads", "retries", "superseded", "switch_over"]);
+    expect(tables.map(t => t.name).sort()).toEqual(["cursors", "fork_sources", "group_pauses", "harness_writes", "honcho_migrations", "in_flight", "leases", "meta", "pause_ranges", "pending_removals", "provider_threads", "retries", "superseded", "switch_over"]);
     for (const { name } of tables) {
       const columns = db.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;
       expect(columns.some(c => /content|body|message|payload/.test(c.name))).toBe(false);

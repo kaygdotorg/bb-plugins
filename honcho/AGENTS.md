@@ -31,7 +31,7 @@ Shared (`lib/`):
 
 Slices (`lib/<slice>/`):
 - `capture/`: `createCaptureService`: thread events to Honcho sessions, the switch-over gate, pauses, deletion and the tripwire. It also exports `scopeFor` (the plugin's one scope resolver) and `isDenied`, which backfill and recall reuse.
-- `recall/`: `createRecallService`, `registerConfigure` (session-start memory), `registerDispatchPrefetch` (the per-turn search that writes the host's recall cache file), and recall's one host op (`recall.write`). Recall has no scope logic of its own: it reads capture's `knownScope` and asks capture's `scopeFor`.
+- `recall/`: `createRecallService`, `registerConfigure` (session-start memory), `registerDispatchPrefetch` (the per-turn search that writes the host's recall cache file), and recall's one host op (`recall.write`). `removals.ts` is the 10 s undo queue for removing and editing memories (Q59): rows live in the outbox db (`pending_removals`), are hidden from every read while they wait, and are deleted by a timer (or at startup when already due). Recall has no scope logic of its own: it reads capture's `knownScope` and asks capture's `scopeFor`.
 - `tools/`: `registerTools`, the `honcho_*` agent tools. They share recall's store, so they register after `createRecallService`.
 - `harness/`: `createHarnessService` (connect, hand over, per-step undo), `registerProviderEnv`, and the harness host ops. All harness file edits run in the host worker on the thread's machine.
 - `backfill/`: `createBackfillService`: imports past threads at its own rate. It is resumable, and it stops at each switch-over marker.

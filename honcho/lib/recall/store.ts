@@ -22,14 +22,18 @@ export const RECALL_MIGRATIONS = [
    CREATE TABLE recall_session_injections (id INTEGER PRIMARY KEY AUTOINCREMENT, thread TEXT NOT NULL,
      at INTEGER NOT NULL, scope TEXT, card TEXT NOT NULL);
    CREATE INDEX recall_session_injections_thread ON recall_session_injections(thread, at);`,
+  // Q59: the conclusions a session build injected (agent notes), with their ids, so "Wrong?" can act on them.
+  `ALTER TABLE recall_session_injections ADD COLUMN items TEXT;`,
 ] as const;
 
 export const TURN_INJECTIONS_PER_THREAD = 200;
 export const SESSION_INJECTIONS_PER_THREAD = 50;
 
-export interface InjectionItem { content: string; date: string | null; sourceThreadId: string | null }
+/** `id`: the conclusion id when the item is a conclusion; null for conversation excerpts (and older rows). */
+export interface InjectionItem { id: string | null; content: string; date: string | null; sourceThreadId: string | null }
 export interface TurnInjectionRecord { scope: string | null; items: InjectionItem[] }
-export interface SessionInjectionRecord { at: number; scope: string | null; card: string[] }
+export interface SessionInjectionRecord { at: number; scope: string | null; card: string[]; items: InjectionItem[] }
+const withId = (items: InjectionItem[]): InjectionItem[] => items.map(i => ({ ...i, id: typeof i.id === "string" ? i.id : null }));
 
 export interface ConclusionMark { id: string; agentWritten: boolean; confirmed: boolean; thread: string | null; scope: string | null }
 interface Row { id: string; agent_written: number; confirmed: number; thread: string | null; scope: string | null }
@@ -92,19 +96,19 @@ export class RecallStore {
   turnInjection(thread: string, hash: string, counter: number): TurnInjectionRecord | null {
     const row = this.db.prepare("SELECT scope, items FROM recall_turn_injections WHERE thread=? AND hash=? AND counter=?").get(thread, hash, counter) as { scope: string | null; items: string } | undefined;
     if (!row) return null;
-    try { return { scope: row.scope, items: JSON.parse(row.items) as InjectionItem[] }; } catch { return null; }
+    try { return { scope: row.scope, items: withId(JSON.parse(row.items) as InjectionItem[]) }; } catch { return null; }
   }
-  saveSessionInjection(thread: string, at: number, scope: string | null, card: readonly string[]): void {
+  saveSessionInjection(thread: string, at: number, scope: string | null, card: readonly string[], items: readonly InjectionItem[] = []): void {
     this.db.transaction(() => {
-      this.db.prepare("INSERT INTO recall_session_injections (thread,at,scope,card) VALUES (?,?,?,?)").run(thread, at, scope, JSON.stringify(card));
+      this.db.prepare("INSERT INTO recall_session_injections (thread,at,scope,card,items) VALUES (?,?,?,?,?)").run(thread, at, scope, JSON.stringify(card), JSON.stringify(items));
       this.db.prepare(`DELETE FROM recall_session_injections WHERE thread=? AND id NOT IN
         (SELECT id FROM recall_session_injections WHERE thread=? ORDER BY id DESC LIMIT ?)`)
         .run(thread, thread, SESSION_INJECTIONS_PER_THREAD);
     })();
   }
   sessionInjections(thread: string, since = 0): SessionInjectionRecord[] {
-    return (this.db.prepare("SELECT at, scope, card FROM recall_session_injections WHERE thread=? AND at>=? ORDER BY id").all(thread, since) as Array<{ at: number; scope: string | null; card: string }>)
-      .flatMap(r => { try { return [{ at: r.at, scope: r.scope, card: JSON.parse(r.card) as string[] }]; } catch { return []; } });
+    return (this.db.prepare("SELECT at, scope, card, items FROM recall_session_injections WHERE thread=? AND at>=? ORDER BY id").all(thread, since) as Array<{ at: number; scope: string | null; card: string; items: string | null }>)
+      .flatMap(r => { try { return [{ at: r.at, scope: r.scope, card: JSON.parse(r.card) as string[], items: r.items ? withId(JSON.parse(r.items) as InjectionItem[]) : [] }]; } catch { return []; } });
   }
   deleteInjections(thread: string): void {
     this.db.prepare("DELETE FROM recall_turn_injections WHERE thread=?").run(thread);

@@ -5,6 +5,7 @@ import type { MemoryInjection } from "../lib/contract";
 import { useMemoryRpc, type Rpc } from "./data";
 import { GROUP_HINT } from "./format";
 import { ThreadLink } from "./links";
+import { FixMemory } from "./wrong";
 
 const MEMORY_PATH = "memory";
 /** How long after a message a turn injection can still be its own. */
@@ -162,6 +163,7 @@ function Chip({ memory }: { memory: TurnMemory }) {
   const nav = useBbNavigate();
   const label = chipLabel(memory);
   const card = memory.session.flatMap((i) => i.card ?? []);
+  const notes = memory.session.flatMap((i) => i.items);
   const items = memory.turn.flatMap((i) => i.items);
   // Matches bb's own timeline rows (tool rows, "Thought", "Message from"): same type scale, ink and rhythm.
   const sub = "text-xs text-muted-foreground";
@@ -180,17 +182,23 @@ function Chip({ memory }: { memory: TurnMemory }) {
       </button>
       {open ? (
         <div data-honcho-memory-body="" className="ml-2 mt-1 space-y-3 border-l border-border pl-3 text-sm leading-relaxed text-muted-foreground">
-          {card.length > 0 ? (
+          {card.length > 0 || notes.length > 0 ? (
             <div className="space-y-1">
-              <p className={sub}>session memory</p>
+              <p className={sub}>Background memory</p>
               <ul aria-label="session card" className="space-y-1">
                 {card.map((line, n) => <li key={n} className="break-words">{line}</li>)}
+                {notes.map((item, n) => (
+                  <li key={`note-${item.id ?? n}`}>
+                    <p className="break-words">{item.content}</p>
+                    {item.id ? <FixMemory id={item.id} content={item.content} /> : null}
+                  </li>
+                ))}
               </ul>
             </div>
           ) : null}
           {items.length > 0 ? (
             <div className="space-y-1">
-              <p className={sub}>this turn</p>
+              <p className={sub}>For this message</p>
               <ul aria-label="memories" className="space-y-2">
                 {items.map((item, n) => (
                   <li key={n}>
@@ -198,6 +206,7 @@ function Chip({ memory }: { memory: TurnMemory }) {
                     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
                       {item.date ? <span>{item.date}</span> : null}
                       {item.sourceThreadId ? <ThreadLink id={item.sourceThreadId} title={item.sourceTitle} /> : <span>{item.sourceTitle ?? "untitled chat"}</span>}
+                      {item.id ? <FixMemory id={item.id} content={item.content} /> : null}
                     </p>
                   </li>
                 ))}

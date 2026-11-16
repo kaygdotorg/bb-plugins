@@ -42,6 +42,14 @@ export const OUTBOX_MIGRATIONS = [
    CREATE TABLE harness_writes (thread TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);`,
   `CREATE TABLE group_pauses (scope TEXT NOT NULL, from_at INTEGER NOT NULL, to_at INTEGER);
    CREATE INDEX group_pauses_scope ON group_pauses(scope);`,
+  // v7: conclusions waiting to be removed (Q59). Honcho v3 deletes are permanent, so a removal waits
+  // here until due_at and can be undone until a generation claims it (state 'deleting', claim_until).
+  // replaced_by: an edit's new conclusion; undoing the edit removes that one and keeps this.
+  `CREATE TABLE pending_removals (id TEXT PRIMARY KEY, token TEXT NOT NULL, due_at INTEGER NOT NULL,
+     replaced_by TEXT, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','deleting')),
+     claim_until INTEGER, created_at INTEGER NOT NULL);
+   CREATE INDEX pending_removals_token ON pending_removals(token);
+   CREATE INDEX pending_removals_due ON pending_removals(due_at);`,
 ] as const;
 /** The switch-over gate rule new markers are made with (see capture's gate()). */
 export const GATE_VERSION = 2;
@@ -49,6 +57,7 @@ export interface SwitchOverMarker { startSeq: number; gateVersion: number; built
 export interface InFlight { thread: string; firstSeq: number; lastSeq: number; startedAt: number }
 export interface PauseRange { kind: "thread" | "project"; id: string; from: number; to: number | null; sinceAt: number | null }
 export interface RetryState { attempts: number; nextAt: number; lastError: string }
+export interface PendingRemoval { id: string; token: string; dueAt: number; replacedBy: string | null; state: "pending" | "deleting" }
 export type RetryError = "auth" | "offline" | "rate-limited" | "validation" | "server" | "http";
 
 export function migrateOutbox(db: Database.Database): void {
@@ -286,6 +295,55 @@ export class Outbox {
   }
   providerThreads(thread: string): string[] {
     return (this.db.prepare("SELECT provider_thread_id FROM provider_threads WHERE thread=? ORDER BY rowid").all(thread) as Array<{ provider_thread_id: string }>).map(r => r.provider_thread_id);
+  }
+  // ---------- pending conclusion removals (Q59) ----------
+  /** Queues ids not already pending under `token`; returns the ids it queued. */
+  queueRemovals(ids: readonly string[], token: string, dueAt: number, replacedBy: string | null = null, now = Date.now()): string[] {
+    return this.db.transaction(() => {
+      const insert = this.db.prepare("INSERT INTO pending_removals (id,token,due_at,replaced_by,created_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING");
+      return ids.filter(id => insert.run(id, token, dueAt, replacedBy, now).changes === 1);
+    })();
+  }
+  /** Cancels a token's removals that no generation has claimed. Returns what it cancelled; empty when
+   * the token is unknown or a delete already started. */
+  cancelRemovals(token: string): PendingRemoval[] {
+    return this.db.transaction(() => {
+      const rows = this.pendingRemovals().filter(r => r.token === token);
+      if (!rows.length || rows.some(r => r.state !== "pending")) return [];
+      this.db.prepare("DELETE FROM pending_removals WHERE token=? AND state='pending'").run(token);
+      return rows;
+    })();
+  }
+  pendingRemovals(): PendingRemoval[] {
+    return (this.db.prepare("SELECT id,token,due_at,replaced_by,state FROM pending_removals ORDER BY due_at,id").all() as Array<{ id: string; token: string; due_at: number; replaced_by: string | null; state: "pending" | "deleting" }>)
+      .map(r => ({ id: r.id, token: r.token, dueAt: r.due_at, replacedBy: r.replaced_by, state: r.state }));
+  }
+  /** Every id hidden from lists and memory: pending or being deleted. */
+  pendingRemovalIds(): Set<string> {
+    return new Set((this.db.prepare("SELECT id FROM pending_removals").all() as Array<{ id: string }>).map(r => r.id));
+  }
+  /** The earliest time something becomes claimable (a due row, or an expired claim). */
+  nextRemovalAt(): number | null {
+    const row = this.db.prepare("SELECT MIN(CASE WHEN state='pending' THEN due_at ELSE claim_until END) AS at FROM pending_removals").get() as { at: number | null };
+    return row.at;
+  }
+  /** Claims one due row for deletion (one statement, so two generations never both claim it). */
+  claimRemoval(id: string, now: number, ttlMs: number): boolean {
+    return this.db.prepare(`UPDATE pending_removals SET state='deleting', claim_until=? WHERE id=? AND
+      ((state='pending' AND due_at<=?) OR (state='deleting' AND claim_until<=?))`).run(now + ttlMs, id, now, now).changes === 1;
+  }
+  /** Due rows (pending past due_at, or claims that expired: a generation died mid-delete). */
+  dueRemovals(now: number): PendingRemoval[] {
+    return (this.db.prepare(`SELECT id,token,due_at,replaced_by,state FROM pending_removals
+      WHERE (state='pending' AND due_at<=?) OR (state='deleting' AND claim_until<=?) ORDER BY due_at,id`).all(now, now) as Array<{ id: string; token: string; due_at: number; replaced_by: string | null; state: "pending" | "deleting" }>)
+      .map(r => ({ id: r.id, token: r.token, dueAt: r.due_at, replacedBy: r.replaced_by, state: r.state }));
+  }
+  /** The delete failed: back to pending, retried at `retryAt`. */
+  releaseRemoval(id: string, retryAt: number): void {
+    this.db.prepare("UPDATE pending_removals SET state='pending', claim_until=NULL, due_at=? WHERE id=?").run(retryAt, id);
+  }
+  finishRemoval(id: string): void {
+    this.db.prepare("DELETE FROM pending_removals WHERE id=?").run(id);
   }
   /** Every thread the outbox holds state for (startup checks them for deletions missed while down). */
   knownThreads(): string[] {

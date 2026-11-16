@@ -39,7 +39,7 @@ function fakeServices(overrides: { probe?: () => Promise<"workspace-or-admin" | 
   const services: Services = {
     deps,
     capture: { threadStatus: spy("threadStatus", { threadId: "t", state: "saving", lastUploadAt: null, queued: 0, scope: null }), setPaused: spy("setPaused"), pauses: spy("pauses", []), health: spy("health", { oldestPendingAt: null, queued: 0, authFailing: false, tripwire: null }), flushNow: spy("flushNow") } as any,
-    recall: { threadContext: spy("threadContext", { scope: null, top: [], fromThread: [], stale: false }), conclusions: spy("conclusions", []), deleteConclusion: spy("deleteConclusion"), confirmConclusion: spy("confirmConclusion") } as any,
+    recall: { threadContext: spy("threadContext", { scope: null, top: [], fromThread: [], stale: false }), conclusions: spy("conclusions", []), deleteConclusion: spy("deleteConclusion"), confirmConclusion: spy("confirmConclusion"), removeConclusions: spy("removeConclusions", { undoToken: "u1", dueAt: 10_000 }), undoRemoval: spy("undoRemoval"), editConclusion: spy("editConclusion", { undoToken: "u2", dueAt: 10_000, id: "c9" }) } as any,
     harness: { state: spy("harness.state", state), connect: spy("harness.connect", state), handOver: spy("harness.handOver", state), undo: spy("harness.undo", state) } as any,
     backfill: { dryRun: spy("dryRun", { threads: 1, messages: 2, tokens: 3, skippedAlreadyInHoncho: 0, reasoningMessages: 0 }), start: spy("start"), progress: spy("progress", { running: false, done: 0, total: 0 }), stop: spy("stop") } as any,
   };
@@ -61,8 +61,20 @@ describe("rpc server", () => {
     await call("backfill.stop");
     await call("activity.list", { limit: 5 });
     expect(await call("capture.flush", {})).toEqual({ ok: true });
-    expect(calls.map((c) => c[0])).toEqual(["setPaused", "deleteConclusion", "confirmConclusion", "harness.connect", "harness.handOver", "harness.undo", "start", "stop", "activity.list", "flushNow"]);
+    expect(calls.map((c) => c[0])).toEqual(["setPaused", "removeConclusions", "confirmConclusion", "harness.connect", "harness.handOver", "harness.undo", "start", "stop", "activity.list", "flushNow"]);
     expect(calls[0]).toEqual(["setPaused", { kind: "thread", id: "t1" }, true]);
+  });
+
+  it("remove, undo and edit reach the recall service and refusals come back as plain messages", async () => {
+    const { bb, call } = fakeBb();
+    const { services, calls } = fakeServices();
+    registerRpc(bb, services);
+    expect(await call("conclusions.remove", { ids: ["c1", "c2"] })).toEqual({ undoToken: "u1", dueAt: 10_000 });
+    expect(await call("conclusions.edit", { id: "c1", content: "new text" })).toEqual({ undoToken: "u2", dueAt: 10_000, id: "c9" });
+    await call("conclusions.undo", { undoToken: "u1" });
+    expect(calls.map((c) => c.slice(0, 3))).toEqual([["removeConclusions", ["c1", "c2"]], ["editConclusion", "c1", "new text"], ["undoRemoval", "u1"]]);
+    (services.recall as any).undoRemoval = async () => { throw Object.assign(new Error("Too late to undo: it was already removed."), { name: "RemovalRefused" }); };
+    await expect(call("conclusions.undo", { undoToken: "u1" })).rejects.toThrow(/Too late to undo/);
   });
 
   it("stores peers with renames, defaults and firstSeen", async () => {
@@ -188,6 +200,8 @@ describe("rpc server", () => {
     await expect(call("privacy.test", { text: 5 } as never)).rejects.toThrow(/Invalid input for privacy.test/);
     await expect(call("privacy.set", { patterns: "x" } as never)).rejects.toThrow(/Invalid input/);
     await expect(call("conclusions.delete", {} as never)).rejects.toThrow(/Invalid input/);
+    await expect(call("conclusions.remove", { ids: Array.from({ length: 11 }, (_, n) => `c${n}`) })).rejects.toThrow(/Invalid input/);
+    await expect(call("conclusions.edit", { id: "c1", content: "  " })).rejects.toThrow(/Invalid input/);
     await expect(call("harness.undo", { step: "nope" } as never)).rejects.toThrow(/Invalid input/);
     expect(calls.filter(([n]) => n === "setPaused")).toEqual([]);
     // No-input methods still accept an omitted or empty payload.

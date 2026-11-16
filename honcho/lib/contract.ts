@@ -81,9 +81,19 @@ export interface ConclusionView extends Conclusion {
 export interface RecallService {
   threadContext(threadId: string): Promise<{ scope: string | null; top: ConclusionView[]; fromThread: ConclusionView[]; stale: boolean }>;
   conclusions(opts: { query?: string; scope?: string; limit?: number }): Promise<ConclusionView[]>;
+  /** The permanent delete, at once. The Memory page goes through removeConclusions instead. */
   deleteConclusion(id: string): Promise<void>;
   confirmConclusion(id: string): Promise<void>;
+  /** Q59: hides the ids at once and deletes them after a 10 s undo window. */
+  removeConclusions(ids: string[]): Promise<RemovalTicket>;
+  /** Cancels a removal (an edit's undo removes the corrected one and keeps the old). Throws when too late. */
+  undoRemoval(token: string): Promise<void>;
+  /** Saves the corrected text as a new, user-confirmed conclusion, then queues the old one like removeConclusions. */
+  editConclusion(id: string, content: string): Promise<RemovalTicket & { id: string }>;
 }
+
+/** A queued removal: `dueAt` (epoch ms) is when it leaves bb unless undone with `undoToken`. */
+export interface RemovalTicket { undoToken: string; dueAt: number }
 
 // ---------- harness ----------
 
@@ -169,7 +179,8 @@ export interface MemoryInjection {
   /** epoch ms: when the hook served it (turn) or the session was built (session) */
   at: number;
   scope: string | null;
-  items: Array<{ content: string; date: string | null; sourceThreadId: string | null; sourceTitle: string | null }>;
+  /** `id`: the conclusion, when the item is one (null for a conversation excerpt or an unknown id: no "Wrong?"). */
+  items: Array<{ id: string | null; content: string; date: string | null; sourceThreadId: string | null; sourceTitle: string | null }>;
   /** session only: the peer card / directives / scope summary lines that went in */
   card?: string[];
 }
@@ -201,6 +212,9 @@ export interface RpcMethods {
   "conclusions.list": [{ query?: string; scope?: string; limit?: number }, ConclusionView[]];
   "conclusions.delete": [{ id: string }, { ok: true }];
   "conclusions.confirm": [{ id: string }, { ok: true }];
+  "conclusions.remove": [{ ids: string[] }, RemovalTicket];
+  "conclusions.undo": [{ undoToken: string }, { ok: true }];
+  "conclusions.edit": [{ id: string; content: string }, RemovalTicket & { id: string }];
   "peers.list": [{}, Array<{ providerId: string; peer: string; firstSeen: number | null }>];
   "peers.rename": [{ providerId: string; peer: string }, { ok: true }];
   "privacy.get": [{}, PrivacySettings];

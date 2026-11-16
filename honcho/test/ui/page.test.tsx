@@ -55,28 +55,71 @@ describe("activity", () => {
 
 describe("conclusions", () => {
   const c = (id: string, extra = {}) => ({ id, content: `fact ${id}`, observer_id: "a", observed_id: "b", created_at: "2026-01-01T00:00:00Z", agentWritten: false, confirmed: false, ...extra });
-  it("searches, confirms and deletes after a second click", async () => {
-    const slot = await page("conclusions", { "conclusions.list": () => [c("1", { agentWritten: true })], "conclusions.confirm": () => ({ ok: true }), "conclusions.delete": () => ({ ok: true }) });
+  it("searches and confirms with \"That's right\"", async () => {
+    const slot = await page("conclusions", { "conclusions.list": () => [c("1", { agentWritten: true })], "conclusions.confirm": () => ({ ok: true }) });
     expect(await slot.findByText("written by an agent")).toBeTruthy();
-    fireEvent.change(slot.getByLabelText("search what memory has learned"), { target: { value: "vitest" } });
+    fireEvent.change(slot.getByLabelText("Search what memory has learned"), { target: { value: "vitest" } });
     fireEvent.submit(slot.getByRole("search"));
     await waitFor(() => expect(calls(slot, "conclusions.list").some((x) => (x.input as any).query === "vitest")).toBe(true));
-    fireEvent.click(slot.getByText("confirm"));
+    fireEvent.click(slot.getByText("That's right"));
     await waitFor(() => expect(calls(slot, "conclusions.confirm")[0]!.input).toEqual({ id: "1" }));
-    fireEvent.click(slot.getByText("delete"));
-    expect(calls(slot, "conclusions.delete")).toHaveLength(0);
-    fireEvent.click(slot.getByText("delete for good"));
-    await waitFor(() => expect(calls(slot, "conclusions.delete")[0]!.input).toEqual({ id: "1" }));
+  });
+
+  it("Wrong? then Remove: holds the row with Undo and a countdown, and Undo cancels", async () => {
+    let hidden = false;
+    const slot = await page("conclusions", {
+      "conclusions.list": () => (hidden ? [] : [c("1")]),
+      "conclusions.remove": () => { hidden = true; return { undoToken: "tok", dueAt: Date.now() + 10_000 }; },
+      "conclusions.undo": () => { hidden = false; return { ok: true }; },
+    });
+    fireEvent.click(await slot.findByText("Wrong?"));
+    fireEvent.click(slot.getByText("Remove"));
+    await waitFor(() => expect(calls(slot, "conclusions.remove")[0]!.input).toEqual({ ids: ["1"] }));
+    expect(await slot.findByText("Removed")).toBeTruthy();
+    expect(slot.getByText(/^(10|9)s$/)).toBeTruthy();
+    // The server hides it now; the row stays in place while the countdown runs.
+    await waitFor(() => expect(calls(slot, "conclusions.list").length).toBeGreaterThan(1));
+    expect(slot.getByText("fact 1")).toBeTruthy();
+    fireEvent.click(slot.getByText("Undo"));
+    await waitFor(() => expect(calls(slot, "conclusions.undo")[0]!.input).toEqual({ undoToken: "tok" }));
+    expect(await slot.findByText("Wrong?")).toBeTruthy();
+    expect(slot.getByText("fact 1")).toBeTruthy();
+  });
+
+  it("Wrong? then Edit saves the corrected text and says Updated", async () => {
+    const slot = await page("conclusions", {
+      "conclusions.list": () => [c("1")],
+      "conclusions.edit": () => ({ undoToken: "tok", dueAt: Date.now() + 10_000, id: "2" }),
+    });
+    fireEvent.click(await slot.findByText("Wrong?"));
+    fireEvent.click(slot.getByText("Edit"));
+    const box = slot.getByLabelText("Corrected memory") as HTMLInputElement;
+    expect(box.value).toBe("fact 1");
+    expect((slot.getByText("Save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: "fact one, corrected" } });
+    fireEvent.click(slot.getByText("Save"));
+    await waitFor(() => expect(calls(slot, "conclusions.edit")[0]!.input).toEqual({ id: "1", content: "fact one, corrected" }));
+    expect(await slot.findByText("Updated")).toBeTruthy();
+    expect(slot.getByText("Undo")).toBeTruthy();
+  });
+
+  it("Edit's Cancel leaves the memory alone", async () => {
+    const slot = await page("conclusions", { "conclusions.list": () => [c("1")] });
+    fireEvent.click(await slot.findByText("Wrong?"));
+    fireEvent.click(slot.getByText("Edit"));
+    fireEvent.click(slot.getByText("Cancel"));
+    expect(slot.queryByLabelText("Corrected memory")).toBeNull();
+    expect(calls(slot, "conclusions.edit")).toHaveLength(0);
   });
 });
 
 describe("conclusions search", () => {
   const c = (id: string, content: string) => ({ id, content, observer_id: "a", observed_id: "b", created_at: "2026-01-01T00:00:00Z", agentWritten: false, confirmed: false });
-  const texts = (slot: Awaited<ReturnType<typeof page>>) => within(slot.getByLabelText("things memory has learned")).getAllByRole("listitem").map((li) => li.querySelector("p")!.textContent);
+  const texts = (slot: Awaited<ReturnType<typeof page>>) => within(slot.getByLabelText("Things memory has learned")).getAllByRole("listitem").map((li) => li.querySelector("p")!.textContent);
 
   it("puts exact matches first and says how many matched, never 50", async () => {
     const slot = await page("conclusions", { "conclusions.list": (i: { query?: string }) => i.query ? [c("1", "unrelated health fact"), c("2", "Works with a TESTER"), c("3", "other")] : [c("9", "x")] });
-    fireEvent.change(slot.getByLabelText("search what memory has learned"), { target: { value: "tester" } });
+    fireEvent.change(slot.getByLabelText("Search what memory has learned"), { target: { value: "tester" } });
     fireEvent.submit(slot.getByRole("search"));
     expect(await slot.findByText(/1 thing matches "tester", plus 2 related/)).toBeTruthy();
     expect(texts(slot)[0]).toBe("Works with a TESTER");
@@ -85,19 +128,19 @@ describe("conclusions search", () => {
 
   it("says so when nothing matches exactly", async () => {
     const slot = await page("conclusions", { "conclusions.list": (i: { query?: string }) => i.query ? [c("1", "close idea")] : [] });
-    fireEvent.change(slot.getByLabelText("search what memory has learned"), { target: { value: "rita" } });
+    fireEvent.change(slot.getByLabelText("Search what memory has learned"), { target: { value: "rita" } });
     fireEvent.submit(slot.getByRole("search"));
-    expect(await slot.findByText(/nothing says "rita" exactly. 1 related thing/)).toBeTruthy();
+    expect(await slot.findByText(/Nothing says "rita" exactly. 1 related thing/)).toBeTruthy();
   });
 
   it("a new query replaces the old one: focus selects the text, and clear empties it", async () => {
     const slot = await page("conclusions", { "conclusions.list": () => [c("1", "a")] });
-    const box = (await slot.findByLabelText("search what memory has learned")) as HTMLInputElement;
+    const box = (await slot.findByLabelText("Search what memory has learned")) as HTMLInputElement;
     fireEvent.change(box, { target: { value: "FAKE" } });
     fireEvent.submit(slot.getByRole("search"));
     fireEvent.focus(box);
     expect([box.selectionStart, box.selectionEnd]).toEqual([0, 4]);
-    fireEvent.click(slot.getByLabelText("clear the search"));
+    fireEvent.click(slot.getByLabelText("Clear the search"));
     expect(box.value).toBe("");
     await waitFor(() => expect(calls(slot, "conclusions.list").at(-1)!.input).toEqual({ limit: 50 }));
   });
@@ -361,8 +404,9 @@ describe("conclusions: plain words", () => {
     expect(await slot.findByText("learned")).toBeTruthy();
     expect(slot.getByText("written by an agent")).toBeTruthy();
     expect(slot.getByText("confirmed")).toBeTruthy();
-    expect(slot.getByText(/confirm means "this is right"/)).toBeTruthy();
-    expect(slot.getAllByText("confirm")).toHaveLength(2);
+    expect(slot.getByText(/"That's right" makes memory trust it more/)).toBeTruthy();
+    expect(slot.getAllByText("That's right")).toHaveLength(2);
+    expect(slot.getAllByText("Wrong?")).toHaveLength(3);
   });
 });
 
