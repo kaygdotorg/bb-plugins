@@ -9,6 +9,9 @@ import { createRecallService, registerConfigure, registerDispatchPrefetch } from
 import { readPrivacy, registerRpc } from "./lib/rpc-server.js";
 import { createSecretsService, secretRequestPaths } from "./lib/secrets.js";
 import { defineSettings, settingsView } from "./lib/settings.js";
+import { OPS_HANDLERS } from "./lib/server/ops-handlers.js";
+import { createServerService } from "./lib/server/service.js";
+import { runScript } from "./lib/server/ssh.js";
 import { registerTools } from "./lib/tools/index.js";
 
 /** Bad user patterns are refused when saved; any that slip through are skipped, never fatal. */
@@ -124,11 +127,23 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     captureRequiresSwitchover: async () => (await view.capture()).captureRequiresSwitchover,
   });
 
-  // 6. CLI and the Memory page's RPC.
-  registerCli(bb, { capture, backfill, harness });
-  registerRpc(bb, { capture, recall, harness, backfill, deps, settings, secrets: secretValues });
+  // 6. The Honcho server the plugin looks after (Q63-Q67): probe, problems, logs and planned changes.
+  // It runs only the plugin's own scripts over `ssh -o BatchMode=yes` (or locally), on demand.
+  const server = createServerService(bb, {
+    runner: runScript,
+    settings: { serverSsh: view.serverSsh },
+    handlers: [...OPS_HANDLERS],
+    workspace: async () => (await deps.config()).config.workspace,
+    denyValues: async () => [...(await deps.config().then(r => r.keys, () => [] as string[])), ...(await secretValues())],
+    patterns: async () => compile((await readPrivacy(bb.storage.kv)).patterns),
+  });
+  bb.onDispose(() => server.stop());
 
-  // 7. Start. Event listeners register now, inside the factory, as bb requires.
+  // 7. CLI and the Memory page's RPC.
+  registerCli(bb, { capture, backfill, harness });
+  registerRpc(bb, { capture, recall, harness, backfill, deps, settings, secrets: secretValues, server });
+
+  // 8. Start. Event listeners register now, inside the factory, as bb requires.
   // The work that talks to Honcho runs as background services, which bb starts
   // only once this generation is live and aborts first when it is torn down, so
   // a reload's catch-up doesn't start inside the candidate. Capture's per-thread

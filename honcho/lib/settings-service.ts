@@ -3,6 +3,7 @@
 import { experimental_PluginRpcRefusal, type PluginSettingDescriptor } from "@get-bb/plugin-sdk";
 import type { SettingSource, SettingValue, SettingView } from "./contract.js";
 import { CONNECTION_DEFAULTS, defaultConfigPath, readFileConnection, type ConfigResult, type ConnectionConfig } from "./config.js";
+import { validTarget } from "./server/ssh.js";
 import { PLAIN_SETTING_DESCRIPTORS, type HonchoSettings, type SettingKey } from "./settings.js";
 
 export const SETTING_KEYS = Object.keys(PLAIN_SETTING_DESCRIPTORS) as SettingKey[];
@@ -75,6 +76,7 @@ export function createSettingsService(options: SettingsServiceOptions) {
         value = value.replace(/\/+$/, "");
       }
       if ((key === "workspace" || key === "peerName") && !ID.test(value)) return refuse(`${d.label} uses letters, digits, - and _.`);
+      if (key === "serverSsh" && !validTarget(value)) return refuse("Server login is user@host, a host name from your SSH config, or local.");
     }
     if (typeof value === "number" && !Number.isFinite(value)) return refuse(`${d.label} must be a number.`);
     return value;

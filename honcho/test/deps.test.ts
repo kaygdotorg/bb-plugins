@@ -27,7 +27,7 @@ describe("createDeps", () => {
   it("defines every plugin setting in one place, with the key as a secret", async () => {
     const { harness } = await setup({});
     expect(Object.keys(harness.registrations.settingsDescriptors).sort()).toEqual([
-      "apiKey", "backfillMessagesPerMinute", "baseUrl", "captureRequiresSwitchover", "codexUseBbTools", "hookBudgetMs", "peerName", "preset", "workspace",
+      "apiKey", "backfillMessagesPerMinute", "baseUrl", "captureRequiresSwitchover", "codexUseBbTools", "hookBudgetMs", "peerName", "preset", "serverSsh", "workspace",
     ]);
     expect(harness.registrations.settingsDescriptors.apiKey).toMatchObject({ type: "string", secret: true });
     expect(harness.registrations.settingsDescriptors.preset).toMatchObject({ type: "select", options: ["cloud", "self-hosted"] });

@@ -8,6 +8,7 @@ import { AssistantSetup, ImportPastChats, ServerHealth } from "./connection";
 import { KeyControls } from "./keys";
 import { AssistantNames } from "./peers";
 import { PrivacySection } from "./privacy";
+import { YourServer } from "./server";
 import { Badge, Button, Card, Loading, Offline, Switch, cx, inputClass } from "./primitives";
 
 export const SETTINGS_SECTIONS = [
@@ -19,7 +20,7 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 export type SettingsSectionId = typeof SETTINGS_SECTIONS[number]["id"];
 
-const SERVER_KEYS: SettingKey[] = ["preset", "baseUrl", "workspace", "peerName"];
+const SERVER_KEYS: SettingKey[] = ["preset", "baseUrl", "workspace", "peerName", "serverSsh"];
 const ADVANCED_KEYS: SettingKey[] = ["codexUseBbTools", "hookBudgetMs", "captureRequiresSwitchover", "backfillMessagesPerMinute"];
 
 /** The DOM id of a section, e.g. "memory-settings-privacy". */
@@ -90,7 +91,7 @@ function SettingRow({ setting, save, reset, busy }: { setting: SettingView; save
           </select>
         ) : (
           <>
-            <input id={id} className={cx(inputClass, setting.key === "baseUrl" && "font-mono")} type={setting.type === "number" ? "number" : "text"} inputMode={setting.type === "number" ? "numeric" : undefined}
+            <input id={id} className={cx(inputClass, (setting.key === "baseUrl" || setting.key === "serverSsh") && "font-mono")} type={setting.type === "number" ? "number" : "text"} inputMode={setting.type === "number" ? "numeric" : undefined}
               value={draft} placeholder={setting.defaultValue === null || setting.defaultValue === undefined ? undefined : String(setting.defaultValue)} spellCheck={false} autoComplete="off" disabled={busy}
               onChange={(e) => setDraft(e.target.value)} />
             <Button type="submit" disabled={busy || !dirty}>Save</Button>
@@ -155,6 +156,7 @@ export function SettingsTab({ section, subPath }: { section?: string | null; sub
       <Anchor id="server" description="Where memory is kept and the key bb signs in with.">
         {rows(SERVER_KEYS)}
         <ServerHealth />
+        <YourServer />
         <KeyControls setting={apiKey} source={apiKey ? <SourceChip source={apiKey.source} /> : undefined} />
       </Anchor>
       <Anchor id="assistants" description="Which assistants on this computer use memory, and the name each is saved under.">
