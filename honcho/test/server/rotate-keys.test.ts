@@ -7,7 +7,7 @@ import { serverHostHandlers } from "../../lib/server/host-ops";
 import { createRotateKeysHandler, type RotateKeysDeps } from "../../lib/server/rotate-keys";
 import { ENV_BACKUP_SCRIPT, ENV_RESTORE_SCRIPT, ROTATE_SECRET_SCRIPT, SERVICES_RESTART_SCRIPT } from "../../lib/server/scripts/models";
 import { runScript } from "../../lib/server/ssh";
-import { context, fakeRunner, profile } from "./fakes";
+import { context, fakeRunner, profile } from "./model-fakes";
 
 // JWT-shaped test keys are built at runtime from synthetic claims (the secret scan reads this file).
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");

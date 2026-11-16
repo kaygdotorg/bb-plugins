@@ -12,6 +12,9 @@ import { ROTATE_SECRET_SCRIPT } from "./scripts/models.js";
 import { backupEnv, restartServices, restoreEnv, restartUnits, waitFor, type WaitOptions } from "./models.js";
 import { keyKind } from "./host-ops.js";
 
+/** Where the wiring's secretOutput keeps the new keys on bb's machine (0600), for the user to copy. */
+export const NEW_KEYS_FILE = "~/.bb/secrets/honcho-new-keys.env";
+
 export interface MachineConfigOps {
   /** Machines where the plugin runs (connected bb hosts), with a name for the list of unreachable ones. */
   machines(): Promise<Array<{ id: string; name: string }>>;
@@ -95,7 +98,7 @@ export function createRotateKeysHandler(deps: RotateKeysDeps): ChangeHandler<Rot
           { id: STEPS.backup, title: "Save a copy of the server's settings file", detail: envFile },
           { id: STEPS.secret, title: "Set a new signing secret and create new keys", detail: "A new admin key and a key for each workspace in use, made on the server." },
           { id: STEPS.restart, title: "Restart the API and the processor", detail: units.join(", ") },
-          { id: STEPS.verify, title: "Check the new key works and the old one doesn't" },
+          { id: STEPS.verify, title: "Check the new key works and the old one doesn't", detail: `The new keys are saved in ${NEW_KEYS_FILE} on bb's machine, readable only by you. bb never shows them.` },
           { id: STEPS.bb, title: "Give bb the new key" },
           { id: STEPS.others, title: "Put the new keys in ~/.honcho/config.json on each machine", detail: "Each file is copied first, readable only by you. Machines bb can't reach are listed at the end." },
         ],

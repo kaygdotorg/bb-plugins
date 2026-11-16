@@ -3,6 +3,9 @@
 // plugin's host client, deps and settings. server.ts hands `profile` from the probe (ops slice)
 // and registers the handlers with the change engine.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Deps } from "../contract.js";
 import type { HostClient } from "../host-contract.js";
 import { HonchoClient, HonchoError } from "../honcho-client.js";
@@ -130,4 +133,32 @@ export function createServerKeys(w: ServerKeysWiring): { models: ServerModelsSer
     }),
   ];
   return { models, handlers };
+}
+
+/** The env name a secret output is saved under: admin-key -> HONCHO_ADMIN_KEY, workspace-key:my-ws -> HONCHO_WORKSPACE_KEY_MY_WS. */
+export function newKeyName(name: string): string {
+  return `HONCHO_${name.replace(/:/g, "_").replace(/[^A-Za-z0-9_]/g, "_").toUpperCase()}`;
+}
+
+/**
+ * The engine's secretOutput: saves each new key into ~/.bb/secrets/honcho-new-keys.env on bb's
+ * machine (0600, written atomically), where bb's redaction also picks it up. Values never go
+ * anywhere else; a failure to save is silent (the keys are installed regardless).
+ */
+export function newKeysFile(options: { home?: string } = {}): (name: string, value: string) => void {
+  return (name, value) => {
+    try {
+      const dir = join(options.home ?? homedir(), ".bb", "secrets");
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const file = join(dir, "honcho-new-keys.env");
+      const key = newKeyName(name);
+      let lines: string[] = [];
+      try { lines = readFileSync(file, "utf8").split("\n").filter((l) => l && !l.startsWith(`${key}=`)); } catch { /* new file */ }
+      lines.push(`${key}=${value}`);
+      const tmp = `${file}.tmp-${process.pid}`;
+      const fd = openSync(tmp, "w", 0o600);
+      try { writeSync(fd, `${lines.join("\n")}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+      renameSync(tmp, file);
+    } catch { /* never surface the value through an error */ }
+  };
 }

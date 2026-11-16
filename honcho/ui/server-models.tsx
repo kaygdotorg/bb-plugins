@@ -4,11 +4,10 @@
 // No key value ever reaches this page: only whether each key is set.
 import { useEffect, useMemo, useState } from "react";
 import type { ModelJobView, ModelsView } from "../lib/server/models";
-import type { ChangePlan } from "../lib/server/types";
 import { MODEL_PRESETS, presetChanges } from "../lib/server/model-presets";
 import { useAction, useMemoryRpc, useRemote } from "./data";
 import { Badge, Button, Card, Loading, Offline, Section, cx, inputClass } from "./primitives";
-import { PlanDialog, requestPlan } from "./server-plan-stub";
+import { useServerPlan } from "./server";
 
 type Changes = Record<string, string>;
 const KEY_NAME = /^[A-Z][A-Z0-9_]{0,100}_API_KEY$/;
@@ -89,7 +88,7 @@ export function ServerModels() {
   const [sendKeys, setSendKeys] = useState<Record<string, boolean>>({});
   const [entered, setEntered] = useState<string[]>([]);
   const [waitingFor, setWaitingFor] = useState<string | null>(null);
-  const [plan, setPlan] = useState<ChangePlan | null>(null);
+  const plans = useServerPlan(() => { setDraft({}); setSendKeys({}); void remote.refetch(); });
   useEffect(() => { setPresetUrl(preset.baseUrl); setPresetModel(preset.model); setPresetKey(preset.keyVariable); setPresetEmbedding(preset.embeddingModel ?? ""); }, [presetId]);
 
   const view: ModelsView | null = remote.data;
@@ -131,9 +130,7 @@ export function ServerModels() {
   const pendingKeys = keyNames.filter((n) => sendKeys[n] && entered.includes(n)).map((name) => ({ name }));
   const hasChanges = Object.keys(pendingSet).length + pendingUnset.length + pendingKeys.length > 0;
 
-  const review = () => void run("plan", async () => {
-    setPlan(await requestPlan(rpc, "models", { set: pendingSet, unset: pendingUnset, keys: pendingKeys }));
-  });
+  const review = () => plans.start("models", { set: pendingSet, unset: pendingUnset, keys: pendingKeys });
   const enterKey = (name: string) => void run(`key:${name}`, async () => {
     await rpc.call("server.models.requestKey", { name });
     setWaitingFor(name);
@@ -146,7 +143,6 @@ export function ServerModels() {
   return (
     <div className="space-y-5">
       {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-      {plan ? <PlanDialog plan={plan} onClose={() => { setPlan(null); setDraft({}); setSendKeys({}); void remote.refetch(); }} /> : null}
 
       <Section title="Models" hint={`What the server at ${view.target} uses for each job.`}>
         <Card className="divide-y divide-border">
@@ -183,10 +179,12 @@ export function ServerModels() {
       </Section>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!hasChanges || busy !== null} onClick={review}>Review changes</Button>
-        <Button variant="ghost" disabled={!hasChanges || busy !== null} onClick={() => { setDraft({}); setSendKeys({}); }}>Discard</Button>
+        <Button disabled={!hasChanges || busy !== null || plans.busy !== null || plans.open} onClick={review}>Review changes</Button>
+        <Button variant="ghost" disabled={!hasChanges || busy !== null || plans.open} onClick={() => { setDraft({}); setSendKeys({}); }}>Discard</Button>
         <p className="text-xs text-muted-foreground">You see every step before anything changes. The server's settings file is copied first and put back if the restart fails.</p>
       </div>
+      {plans.error ? <p role="alert" className="text-xs text-destructive">{plans.error}</p> : null}
+      {plans.dialog}
     </div>
   );
 }

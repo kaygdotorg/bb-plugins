@@ -99,6 +99,16 @@ async function home(rpc: Record<string, (input: any) => unknown>, subPath = "") 
 const calls = (slot: Awaited<ReturnType<typeof home>>, method: string) => slot.inspection.rpcCalls.filter((c) => c.method === method);
 
 describe("home", () => {
+  it("shows a server problem with its fix, which opens the change plan right here", async () => {
+    const profile = { target: "root@srv1", layout: "native-systemd", hostname: "srv1", honchoVersion: "3.6.1", envFile: null, envSet: [], services: [], updater: null, diskFreeBytes: null, probedAt: "2026-11-16T00:00:00.000Z" };
+    const server = { target: "root@srv1", profile, error: null, running: null, problems: [{ kind: "service-down", tone: "critical", role: "deriver", text: "The background processor isn't running (honcho-deriver.service).", fix: { label: "Restart it", action: "restart:deriver" } }] };
+    const plan = { id: "plan_9", kind: "restart", title: "Restart the background processor", steps: [{ id: "check", title: "Check that it's running" }], backup: null, rollback: null, confirmText: null, createdAt: "", expiresAt: "" };
+    const slot = await home({ "server.get": () => server, "server.plan": () => plan });
+    fireEvent.click(await slot.findByText("Restart it"));
+    await waitFor(() => expect(calls(slot, "server.plan")[0]!.input).toEqual({ kind: "restart", input: { role: "deriver" } }));
+    expect(await slot.findByRole("dialog", { name: "Restart the background processor" })).toBeTruthy();
+  });
+
   it("is the default tab: status, still learning, consolidate", async () => {
     const slot = await home({ "learning.consolidate": () => ({ ok: true }) });
     expect(await slot.findByText("Saving · 3 still learning")).toBeTruthy();

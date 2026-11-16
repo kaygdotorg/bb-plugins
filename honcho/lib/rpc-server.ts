@@ -15,6 +15,7 @@ import { createKeyService } from "./keys.js";
 import type { HonchoSettings } from "./settings.js";
 import { createGroupService } from "./groups.js";
 import { createSettingsService, SETTING_KEYS } from "./settings-service.js";
+import type { ServerService } from "./server/service.js";
 
 export interface Services {
   settings?: HonchoSettings;
@@ -28,6 +29,8 @@ export interface Services {
   configPath?: string;
   /** bb-secrets values for redaction (privacy.test). */
   secrets?: () => Promise<string[]>;
+  /** The Honcho server the plugin looks after (server.*). */
+  server?: ServerService;
   /** Q68: the server's models screen (lib/server/models-service.ts). */
   serverModels?: import("./server/models-service.js").ServerModelsService;
 }
@@ -95,6 +98,14 @@ export const rpcInputs = {
   "settings.set": z.object({ key: z.enum(SETTING_KEYS as [SettingKey, ...SettingKey[]]), value: z.union([z.string().max(16_000), z.number().finite(), z.boolean()]) }),
   "settings.reset": z.object({ key: z.enum(SETTING_KEYS as [SettingKey, ...SettingKey[]]) }),
   "labels.get": z.object({ threadIds: z.array(text(200)).max(200).optional(), projectIds: z.array(text(200)).max(200).optional() }),
+  "server.get": empty,
+  "server.probe": empty,
+  "server.logs": z.object({ role: z.enum(["api", "deriver", "embeddings", "mcp", "database", "cache", "health", "update", "other"]), lines: z.number().int().min(1).max(500).optional() }),
+  // The handler's own zod schema checks `input`; it never holds a secret value.
+  "server.plan": z.object({ kind: z.enum(["upgrade", "restart", "backup", "restore", "models", "rotate-keys", "bootstrap", "migrate"]), input: z.unknown().optional() }),
+  "server.confirm": z.object({ planId: text(200), typed: z.string().max(500).optional() }),
+  "server.run": z.object({ planId: text(200) }),
+  "server.cancel": z.object({ planId: text(200) }),
   "server.models.get": empty,
   "server.models.requestKey": z.object({ name: z.string().regex(/^[A-Z][A-Z0-9_]{0,100}_API_KEY$/) }),
   "server.models.keyStatus": z.object({ names: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,100}_API_KEY$/)).max(20) }),
@@ -159,6 +170,13 @@ export const rpcContract = defineRpcContract({
   "settings.set": method("settings.set"),
   "settings.reset": method("settings.reset"),
   "labels.get": method("labels.get"),
+  "server.get": method("server.get"),
+  "server.probe": method("server.probe"),
+  "server.logs": method("server.logs"),
+  "server.plan": method("server.plan"),
+  "server.confirm": method("server.confirm"),
+  "server.run": method("server.run"),
+  "server.cancel": method("server.cancel"),
   "server.models.get": method("server.models.get"),
   "server.models.requestKey": method("server.models.requestKey"),
   "server.models.keyStatus": method("server.models.keyStatus"),
@@ -261,8 +279,18 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
     settings: services.settings, config: () => deps.config(), isCloud: () => deps.isCloud(),
     replaceKey: (apiKey) => keys.replace(apiKey), configPath: services.configPath,
   }) : null;
-  /** Server slices refuse in plain words; their errors never carry server output. */
-  const server = async <T>(fn: (m: NonNullable<Services["serverModels"]>) => Promise<T>): Promise<T> => {
+  const serverOrRefuse = (): ServerService => services.server ?? (() => { throw new experimental_PluginRpcRefusal({ code: "invalid", message: "Server management is unavailable." }); })();
+  /** The server slice's plain-words refusals (expired plan, wrong confirmation, unreachable) reach the page as they are. */
+  const onServer = async <T>(fn: (server: ServerService) => Promise<T>): Promise<T> => {
+    const server = serverOrRefuse();
+    try { return await fn(server); }
+    catch (error) {
+      if (error instanceof Error && (error.name === "ChangeRefused" || error.name === "ServerScriptError")) throw new experimental_PluginRpcRefusal({ code: "invalid", message: error.message });
+      throw error;
+    }
+  };
+  /** The models screen refuses in plain words; its errors never carry server output. */
+  const onModels = async <T>(fn: (m: NonNullable<Services["serverModels"]>) => Promise<T>): Promise<T> => {
     if (!services.serverModels) throw new experimental_PluginRpcRefusal({ code: "invalid", message: "Server management isn't set up." });
     try { return await fn(services.serverModels); }
     catch (error) { throw new experimental_PluginRpcRefusal({ code: "invalid", message: error instanceof Error ? error.message : "The server step failed." }); }
@@ -425,8 +453,8 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
     "backfill.stop": async () => { await backfill.stop(); changed("backfill"); return ok; },
     "recall.injections": ({ threadId, since }) => recall.injections({ threadId, since }),
     "settings.get": () => settingsOrRefuse().list(),
-    "settings.set": async ({ key, value }) => { const result = await settingsOrRefuse().set(key, value); probe = null; changed("settings"); return result; },
-    "settings.reset": async ({ key }) => { const result = await settingsOrRefuse().reset(key); probe = null; changed("settings"); return result; },
+    "settings.set": async ({ key, value }) => { const result = await settingsOrRefuse().set(key, value); probe = null; changed("settings"); if (key === "serverSsh") changed("server"); return result; },
+    "settings.reset": async ({ key }) => { const result = await settingsOrRefuse().reset(key); probe = null; changed("settings"); if (key === "serverSsh") changed("server"); return result; },
     "labels.get": async ({ threadIds = [], projectIds = [] }) => {
       const pick = async (ids: string[], read: (id: string) => Promise<string | null | undefined>) => {
         const out: Record<string, string | null> = {};
@@ -438,9 +466,16 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
         projects: await pick(projectIds, async (projectId) => (await bb.sdk.projects.get({ projectId }))?.name),
       };
     },
-    "server.models.get": () => server((m) => m.get()),
-    "server.models.requestKey": ({ name }) => server((m) => m.requestKey(name)),
-    "server.models.keyStatus": ({ names }) => server((m) => m.keyStatus(names)),
+    "server.get": () => onServer(server => server.get()),
+    "server.probe": () => onServer(server => server.probe()),
+    "server.logs": ({ role, lines }) => onServer(server => server.logs(role, lines ?? 200)),
+    "server.plan": ({ kind, input }) => onServer(server => server.plan(kind, input)),
+    "server.confirm": ({ planId, typed }) => onServer(server => server.confirm(planId, typed)),
+    "server.run": ({ planId }) => onServer(server => server.run(planId)),
+    "server.cancel": ({ planId }) => onServer(server => server.cancel(planId)),
+    "server.models.get": () => onModels((m) => m.get()),
+    "server.models.requestKey": ({ name }) => onModels((m) => m.requestKey(name)),
+    "server.models.keyStatus": ({ names }) => onModels((m) => m.keyStatus(names)),
   } satisfies { [K in keyof RpcMethods]: (input: RpcMethods[K][0]) => RpcMethods[K][1] | Promise<RpcMethods[K][1]> };
   const validated = Object.fromEntries(Object.entries(handlers).map(([name, fn]) => [
     name, async (input: unknown) => (fn as (i: unknown) => unknown)(parseInput(name as keyof RpcMethods, input)),

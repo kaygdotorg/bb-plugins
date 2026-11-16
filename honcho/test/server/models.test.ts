@@ -8,7 +8,7 @@ import {
   ENV_BACKUP_SCRIPT, ENV_RESTORE_SCRIPT, ENV_WRITE_SCRIPT, MODELS_READ_SCRIPT, SECRET_NAME, SERVICES_RESTART_SCRIPT, printableNames,
 } from "../../lib/server/scripts/models";
 import { runScript } from "../../lib/server/ssh";
-import { context, fakeRunner, profile } from "./fakes";
+import { context, fakeRunner, profile } from "./model-fakes";
 
 // Synthetic, low-entropy stand-ins for secrets (the secret scan test reads this file too).
 const PROVIDER_VALUE = ["fake", "provider", "value", "alpha", "bravo"].join("-");

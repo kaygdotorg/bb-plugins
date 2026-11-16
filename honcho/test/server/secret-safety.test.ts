@@ -9,9 +9,12 @@ import type { ActivityEntry, RpcMethods } from "../../lib/contract";
 import { registerRpc, type Services } from "../../lib/rpc-server";
 import { createServerKeys } from "../../lib/server/models-service";
 import { createRotateKeysHandler } from "../../lib/server/rotate-keys";
-import { ROTATE_SECRET_SCRIPT } from "../../lib/server/scripts/models";
+import { createChangeEngine } from "../../lib/server/changes";
+import { newKeysFile } from "../../lib/server/models-service";
+import { ENV_BACKUP_SCRIPT, ROTATE_SECRET_SCRIPT, SERVICES_RESTART_SCRIPT } from "../../lib/server/scripts/models";
+import { readFileSync, statSync } from "node:fs";
 import { runScript } from "../../lib/server/ssh";
-import { context, fakeRunner, profile } from "./fakes";
+import { context, fakeRunner, profile } from "./model-fakes";
 
 const PROVIDER_VALUE = ["fake", "provider", "value", "golf"].join("-");
 const SIGNING_VALUE = ["fake", "signing", "secret", "hotel"].join("-");
@@ -90,5 +93,45 @@ describe("server secrets never leave through the models RPC", () => {
     expect(JSON.stringify(error)).not.toContain(MINTED);
     expect((error as { result?: unknown }).result).toBeUndefined();
     expect(ctx.logs.join("\n")).not.toContain(MINTED);
+  });
+});
+
+describe("rotate-keys through the change engine", () => {
+  it("hands new keys only to secretOutput: never to the plan, run log, stored runs or the page", async () => {
+    const NEW_WS = `${b64({ alg: "HS256" })}.${b64({ t: "n", w: "hermes-test" })}.${Buffer.from("new-ws").toString("base64url")}`;
+    const OLD = `${b64({ alg: "HS256" })}.${b64({ t: "o", w: "hermes-test" })}.${Buffer.from("old-ws").toString("base64url")}`;
+    const stored = new Map<string, unknown>();
+    const home = mkdtempSync(join(tmpdir(), "honcho-newkeys-"));
+    const sink = newKeysFile({ home });
+    let setting: string | null = OLD;
+    const handler = createRotateKeysHandler({
+      hosts: { machines: async () => [], inspect: async () => ({ exists: false, entries: [] }), replaceKeys: async () => ({ backup: null, replaced: 0, skipped: [] }), restore: async () => ({ ok: true }) },
+      bbKey: { get: async () => setting, set: async (k) => { setting = k; } }, workspace: async () => "hermes-test", currentKey: async () => OLD,
+      keyWorks: async (k) => k !== OLD,
+    });
+    const { runner } = fakeRunner((script) => {
+      if (script === ENV_BACKUP_SCRIPT) return '{"ok":true,"backup":"/etc/honcho/honcho.env.bak-20261116T000000Z"}';
+      if (script === ROTATE_SECRET_SCRIPT) return JSON.stringify({ ok: true, admin: MINTED, workspaces: { "hermes-test": NEW_WS } });
+      if (script === SERVICES_RESTART_SCRIPT) return '{"ok":true,"states":{"honcho-api.service":"active"}}';
+      return '{"ok":true}';
+    });
+    const engine = createChangeEngine({
+      kv: { get: async (k) => stored.get(k) as never, set: async (k, v) => { stored.set(k, JSON.parse(JSON.stringify(v))); } },
+      runner, handlers: [handler], current: async () => ({ target: "root@example-server", profile: profile() }),
+      publish: () => undefined, redact: (t) => t, secretOutput: sink,
+    });
+    const plan = await engine.plan("rotate-keys", {});
+    await expect(engine.confirm(plan.id, "wrong-name")).rejects.toThrow();
+    const started = await engine.confirm(plan.id, "example-server");
+    await engine.idle();
+    const run = await engine.run(plan.id);
+    expect(run.status).toBe("done");
+    expect(setting).toBe(NEW_WS);
+    const everything = JSON.stringify([plan, started, run, await engine.history(), [...stored.values()]]);
+    for (const k of [MINTED, NEW_WS, OLD]) expect(everything).not.toContain(k);
+    const file = join(home, ".bb", "secrets", "honcho-new-keys.env");
+    expect(readFileSync(file, "utf8")).toBe(`HONCHO_ADMIN_KEY=${MINTED}\nHONCHO_WORKSPACE_KEY_HERMES_TEST=${NEW_WS}\n`);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    engine.stop();
   });
 });

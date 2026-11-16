@@ -18,6 +18,14 @@ export const CONNECTION_SETTING_DESCRIPTORS = {
   apiKey: { type: "string", label: "Server key", description: "The key bb signs in to the server with. Leave empty to use the key in ~/.honcho/config.json.", secret: true },
 } satisfies Record<string, PluginSettingDescriptor>;
 
+/** How bb reaches the Honcho server it looks after (Q64). Empty: bb doesn't manage a server. */
+export const SERVER_SETTING_DESCRIPTORS = {
+  serverSsh: {
+    type: "string", label: "Server login (SSH)",
+    description: "How bb logs in to your Honcho server to look after it, like root@myserver. Type local for this computer. Leave empty if bb shouldn't look after a server.",
+  },
+} satisfies Record<string, PluginSettingDescriptor>;
+
 export { clampHookBudget, DEFAULT_HOOK_BUDGET_MS, MAX_HOOK_BUDGET_MS };
 export const DEFAULT_BACKFILL_RATE = 300;
 export const MAX_BACKFILL_RATE = 10_000;
@@ -25,6 +33,7 @@ export const MAX_BACKFILL_RATE = 10_000;
 /** Every setting in plain words, as Memory › Settings shows it. */
 export const PLAIN_SETTING_DESCRIPTORS = {
   ...CONNECTION_SETTING_DESCRIPTORS,
+  ...SERVER_SETTING_DESCRIPTORS,
   ...RECALL_SETTING_DESCRIPTORS,
   captureRequiresSwitchover: {
     type: "boolean" as const, label: "Save only after switch-over",
@@ -85,6 +94,11 @@ export function settingsView(handle: HonchoSettings) {
     recall,
     hookBudgetMs: recall.hookBudgetMs,
     capture: async () => ({ captureRequiresSwitchover: (await handle.get().catch(() => values)).captureRequiresSwitchover !== false }),
+    /** The `serverSsh` setting, trimmed; "" when no server is managed. */
+    serverSsh: async () => {
+      const value = (await handle.get().catch(() => values)).serverSsh;
+      return typeof value === "string" ? value.trim() : "";
+    },
     backfillMessagesPerMinute: async () => {
       const rate = (await handle.get().catch(() => values)).backfillMessagesPerMinute;
       return typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_BACKFILL_RATE;

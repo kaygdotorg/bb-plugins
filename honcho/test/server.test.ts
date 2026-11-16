@@ -96,7 +96,7 @@ describe("plugin factory", () => {
     const h = await load();
     const r = h.inspection.registrations;
     expect(Object.keys(r.settingsDescriptors).sort()).toEqual([
-      "apiKey", "backfillMessagesPerMinute", "baseUrl", "captureRequiresSwitchover", "codexUseBbTools", "hookBudgetMs", "peerName", "preset", "workspace",
+      "apiKey", "backfillMessagesPerMinute", "baseUrl", "captureRequiresSwitchover", "codexUseBbTools", "hookBudgetMs", "peerName", "preset", "serverSsh", "workspace",
     ]);
     expect(r.agentTools.map(t => t.name).sort()).toEqual([...HONCHO_TOOL_NAMES].sort());
     expect(r.rpcMethods.sort()).toEqual(Object.keys(rpcContract).sort());
@@ -168,6 +168,15 @@ describe("plugin factory", () => {
     const codexOn = await optedIn.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ provider: { id: "codex" } }));
     expect(codexOn.tools.map(t => t.name).sort()).toEqual([...HONCHO_TOOL_NAMES].sort());
     expect(h.inspection.logEntries.filter(e => e.level === "warn" || e.level === "error")).toEqual([]);
+  });
+
+  it("wires the server service to the serverSsh setting, and reaches no server until one is set", async () => {
+    const h = await load();
+    expect(await h.behavior.callRpc("server.get", {})).toEqual({ target: "", profile: null, problems: [], error: null, running: null });
+    await expect(h.behavior.callRpc("server.plan", { kind: "restart", input: { role: "api" } })).rejects.toThrow(/Set the server login/);
+    // A login that isn't valid is refused before anything runs.
+    const bad = await load({ serverSsh: "-oProxyCommand=x" });
+    expect(await bad.behavior.callRpc("server.get", {})).toMatchObject({ target: "-oProxyCommand=x", profile: null, error: "That server login isn't valid." });
   });
 
   it("stops every service on disposal, backfill first and capture last", async () => {

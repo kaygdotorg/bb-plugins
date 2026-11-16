@@ -13,6 +13,7 @@ import { RecentActivity } from "./activity";
 import { useAction, useMemoryRpc, useRemote } from "./data";
 import { LearningRow } from "./learning";
 import { Button, Card, cx } from "./primitives";
+import { fixAction, useServerPlan } from "./server";
 import { checklistVisible, setupSteps, type Fix, type MemoryStatus, type SettingsSection } from "./status";
 import { MEMORY_PATH } from "./thread";
 import { useMemoryStatus } from "./use-status";
@@ -28,8 +29,15 @@ function useFix(refresh: () => void) {
   const nav = useBbNavigate();
   const rpc = useMemoryRpc();
   const action = useAction();
+  // Server fixes that change something open their plan here; logs and the login open Settings › Server.
+  const plans = useServerPlan(refresh);
   const run = (fix: Fix, after?: () => Promise<unknown>) => {
     switch (fix.kind) {
+      case "server": fixAction(fix.action, {
+        plan: plans.start,
+        logs: () => nav.toPluginPanel(MEMORY_PATH, { subPath: settingsSubPath("server") }),
+        settings: () => nav.toPluginPanel(MEMORY_PATH, { subPath: settingsSubPath("server") }),
+      }); return;
       case "settings": nav.toPluginPanel(MEMORY_PATH, { subPath: settingsSubPath(fix.section) }); return;
       case "thread": nav.toThread(fix.threadId); return;
       case "flush": void action.run("flush", async () => { await rpc.call("capture.flush", {}); refresh(); }); return;
@@ -37,7 +45,7 @@ function useFix(refresh: () => void) {
       case "handOver": void action.run("handOver", async () => { await rpc.call("harness.handOver", {}); await after?.(); refresh(); }); return;
     }
   };
-  return { run, busy: action.busy, error: action.error };
+  return { run, busy: action.busy ?? plans.busy, error: action.error ?? plans.error, dialog: plans.dialog };
 }
 
 export function HomeTab({ section }: { section?: string | null }) {
@@ -67,6 +75,7 @@ export function HomeTab({ section }: { section?: string | null }) {
         </section>
       ) : null}
       {fix.error ? <p role="alert" className="text-xs text-destructive">{fix.error}</p> : null}
+      {fix.dialog}
 
       {checklistVisible(steps) ? (
         <section aria-label="Set up memory" className="space-y-2">
