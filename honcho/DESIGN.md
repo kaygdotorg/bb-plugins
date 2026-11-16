@@ -118,6 +118,17 @@ Out of v1: the "remember this" message action, the full conclusions review panel
 - **Test safety (Q54):** destructive features (group wipe, minting) are tested against a `hermes-test` workspace, never `hermes`. On 2026-11-16, `hermes-test` was created/verified using the user-authorized root SSH access to the instance. A workspace-scoped test credential is stored privately outside this repository. Unit tests use fakes only; opt-in integration tests reject any workspace other than `hermes-test`.
 - **Management implementation:** group pause intervals persist in SQLite and apply to live capture, recall, and past-chat imports. Forget previews expire after five minutes, require a complete scan (at most 50,000 records per collection), and refuse deletion if membership, counts, conclusions or connection changed. Deletion holds capture upload leases and leaves the group paused. Last activity on the group list is the latest known BB activity; external chats still count toward membership. The learning API counts processing tasks rather than messages, so the UI labels the remaining work as tasks.
 
+### Usability rework (Q55-Q62, agreed 2026-11-16)
+
+- **Layout (Q55):** four tabs: Home, Memories, Groups, Settings. Activity moves into Home. Privacy, assistants, connection and keys become sections of Settings.
+- **One settings home (Q56):** Memory > Settings edits every setting, the ones in bb's plugin settings included. Each value shows where it comes from (`~/.honcho/config.json`, changed in bb, or default) and has a reset. bb's plugin settings page points to it. Sections: Server and key, Assistants, Privacy, Import, Advanced (collapsed).
+- **Visibility (Q57):** a dot on the Memory sidebar entry (`experimental_useBadge`) when the login is rejected, the server is unreachable, saving has been stuck 10+ minutes, or the tripwire fired. The page title bar (`headerContent`) shows a one-line status, e.g. "Saving · 12 still learning". No push notifications.
+- **Setup (Q58):** kayg wants the plugin to bootstrap and manage a Honcho server itself, or take over an existing one. Grilled separately (Q63+). Until then Home shows a setup checklist only for the steps that already exist.
+- **Wrong memories (Q59):** "wrong?" on every memory in the chat's memory row and in Memories: edit the text (saves the corrected conclusion, then removes the old one) or remove. Every remove waits 10 seconds with Undo before it leaves bb.
+- **Wording (Q60):** consistent with bb: sentence case, bb's type scale and control sizes, plain words ("That's right" for confirm; no "tokens" or "peers").
+- **Addresses (Q61):** street addresses are redacted before saving.
+- **Testers (Q62):** a non-technical persona round after the rework, run against `hermes-test` only.
+
 ## Tools (H7)
 
 Native bb tools via `bb.agents.registerTool`, the same for every provider except codex on machines that weren't handed over:
