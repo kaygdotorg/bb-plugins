@@ -975,8 +975,8 @@ export function createCaptureService(bb: CaptureBb, deps: CaptureDeps): CaptureH
       const st = states.get(threadId);
       const thread = st?.thread ?? await (bb.sdk.threads.get({ threadId }) as Promise<Thread>).catch(() => undefined);
       const scope = st?.groupScope ?? (await bb.storage.kv.get<string>(scopeKey(threadId))) ?? null;
-      const base = { threadId, lastUploadAt: st?.lastUploadAt ?? null, queued: st?.queued ?? 0, scope };
-      if (scope && outbox.groupPaused(scope)) return { ...base, state: "paused", reason: "Memory is paused for this group." };
+      const base = { threadId, lastUploadAt: st?.lastUploadAt ?? null, queued: st?.queued ?? 0, scope, pausedBy: null };
+      if (scope && outbox.groupPaused(scope)) return { ...base, state: "paused", pausedBy: "group", reason: "Memory is paused for this group." };
       if (st?.blocked) return { ...base, state: "not-captured", reason: st.blocked };
       const marker = outbox.switchOverMarker(threadId);
       if (marker === undefined && thread && !gateAlwaysOpen(thread.providerId) && await requiresSwitchover()) {
@@ -986,7 +986,8 @@ export function createCaptureService(bb: CaptureBb, deps: CaptureDeps): CaptureH
         return { ...base, state: "not-captured", reason: blockedReason(threadId) };
       }
       if (marker?.probation) return { ...base, state: "not-captured", reason: PROBATION };
-      if (outbox.isPausedNow("thread", threadId) || (thread && outbox.isPausedNow("project", thread.projectId))) return { ...base, state: "paused" };
+      if (outbox.isPausedNow("thread", threadId)) return { ...base, state: "paused", pausedBy: "thread" };
+      if (thread && outbox.isPausedNow("project", thread.projectId)) return { ...base, state: "paused", pausedBy: "project" };
       if (outbox.retry(threadId)) return { ...base, state: "offline" };
       if ((st?.queued ?? 0) > 0 || outbox.inFlight(threadId).length) return { ...base, state: "saving" };
       return { ...base, state: "idle" };
@@ -1016,7 +1017,10 @@ export function createCaptureService(bb: CaptureBb, deps: CaptureDeps): CaptureH
 
     async pauses() {
       const open = outbox.pauses().filter(r => r.to === null);
-      return open.map(r => ({ kind: r.kind, id: r.id, since: r.sinceAt ?? (r.kind === "project" ? r.from : 0) }));
+      return [
+        ...open.map(r => ({ kind: r.kind, id: r.id, since: r.sinceAt ?? (r.kind === "project" ? r.from : 0) })),
+        ...outbox.openGroupPauses().map(g => ({ kind: "group" as const, id: g.scope, since: g.since })),
+      ];
     },
 
     async health() {

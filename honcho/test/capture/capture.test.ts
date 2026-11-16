@@ -30,11 +30,13 @@ describe("capture pipeline", () => {
     fake.addThread("thr_a", { environmentId: null });
     const { svc, deps } = service();
     const scope = await svc.scopeFor({ id: "thr_a", projectId: "proj_fixture", environmentId: null });
-    deps.outbox.setGroupPaused(scope, true, clock.now());
+    const pausedAt = clock.now();
+    deps.outbox.setGroupPaused(scope, true, pausedAt);
     fake.prompt("thr_a", "never save this paused message");
     await pass(svc);
     expect(sent()).toHaveLength(0);
-    expect((await svc.threadStatus("thr_a")).state).toBe("paused");
+    expect(await svc.threadStatus("thr_a")).toMatchObject({ state: "paused", pausedBy: "group" });
+    expect(await svc.pauses()).toEqual([{ kind: "group", id: scope, since: pausedAt }]);
     deps.outbox.setGroupPaused(scope, false, clock.now());
     clock.advance(1);
     fake.prompt("thr_a", "save this resumed message");
@@ -318,8 +320,9 @@ describe("pauses", () => {
     fake.prompt("thr_a", "before pause");
     const { svc } = service();
     await pass(svc);
+    expect((await svc.threadStatus("thr_a")).pausedBy).toBeNull();
     await svc.setPaused({ kind: "thread", id: "thr_a" }, true);
-    expect((await svc.threadStatus("thr_a")).state).toBe("paused");
+    expect(await svc.threadStatus("thr_a")).toMatchObject({ state: "paused", pausedBy: "thread" });
     expect(await svc.pauses()).toEqual([{ kind: "thread", id: "thr_a", since: clock.now() }]);
     fake.prompt("thr_a", "secret pasted while paused");
     fake.agent("thr_a", "reply while paused");
@@ -347,7 +350,7 @@ describe("pauses", () => {
     fake.prompt("thr_a", "during project pause");
     await fake.emit("thread.idle", { thread: fake.threads.get("thr_a") });
     await pass(svc);
-    expect((await svc.threadStatus("thr_a")).state).toBe("paused");
+    expect(await svc.threadStatus("thr_a")).toMatchObject({ state: "paused", pausedBy: "project" });
     await svc.setPaused({ kind: "project", id: "proj_fixture" }, false);
     clock.advance(1);
     fake.prompt("thr_a", "after project pause");

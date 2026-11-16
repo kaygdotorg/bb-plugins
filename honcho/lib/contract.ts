@@ -5,6 +5,7 @@
 import type { ConfigResult } from "./config.js";
 import type { HonchoClient, Conclusion } from "./honcho-client.js";
 import type { Outbox } from "./outbox.js";
+import type { SettingKey } from "./settings.js";
 
 // ---------- activity (written by every slice, read by the Memory page) ----------
 
@@ -55,12 +56,17 @@ export interface ThreadMemoryStatus {
   queued: number;
   reason?: string; // e.g. "harness capture still active until the session rebuilds"
   scope: string | null;
+  /** What paused this chat when state is "paused": its own pause, its project's, or its group's. null otherwise. */
+  pausedBy: "thread" | "project" | "group" | null;
 }
+
+/** Something paused: a chat, a project or a group (scope). Groups resume through groups.pause. */
+export interface PauseEntry { kind: "thread" | "project" | "group"; id: string; since: number }
 
 export interface CaptureService {
   threadStatus(threadId: string): Promise<ThreadMemoryStatus>;
   setPaused(target: { kind: "thread" | "project"; id: string }, paused: boolean): Promise<void>;
-  pauses(): Promise<Array<{ kind: "thread" | "project"; id: string; since: number }>>;
+  pauses(): Promise<PauseEntry[]>;
   health(): Promise<{ oldestPendingAt: number | null; queued: number; authFailing: boolean; tripwire: string | null }>;
   flushNow(): Promise<void>;
 }
@@ -143,6 +149,27 @@ export interface ConnectionView {
   warnings: string[];
 }
 
+export type { SettingKey } from "./settings.js";
+/** Where a setting's effective value comes from: ~/.honcho/config.json, a bb override, or the built-in default. */
+export type SettingSource = "config-file" | "bb" | "default";
+export type SettingValue = string | number | boolean;
+/** One setting for Memory › Settings. A secret never carries its value: only `isSet` and the source. */
+export interface SettingView {
+  key: SettingKey;
+  label: string;
+  description: string;
+  type: "string" | "boolean" | "number" | "select";
+  options?: Array<{ value: string; label: string }>;
+  /** The effective value; null for a secret or an unset optional value. */
+  value: SettingValue | null;
+  source: SettingSource;
+  /** What ~/.honcho/config.json sets for this field (connection fields only; never for the key). */
+  fileValue?: string | null;
+  defaultValue?: SettingValue | null;
+  secret?: true;
+  isSet?: boolean;
+}
+
 export interface KeyNote {
   id: string; label: string; workspace: string; peer: string | null; session: string | null;
   scope: string | null; expiresAt: string | null; createdAt: number;
@@ -193,7 +220,7 @@ export interface RpcMethods {
   "thread.status": [{ threadId: string }, ThreadMemoryStatus];
   "thread.context": [{ threadId: string }, Awaited<ReturnType<RecallService["threadContext"]>>];
   "pause.set": [{ kind: "thread" | "project"; id: string; paused: boolean }, { ok: true }];
-  "pause.list": [{}, Awaited<ReturnType<CaptureService["pauses"]>>];
+  "pause.list": [{}, PauseEntry[]];
   "health": [{}, Awaited<ReturnType<CaptureService["health"]>>];
   "activity.list": [{ limit?: number; threadId?: string; kinds?: ActivityKind[] }, ActivityEntry[]];
   "conclusions.list": [{ query?: string; scope?: string; limit?: number }, ConclusionView[]];
@@ -217,5 +244,10 @@ export interface RpcMethods {
   /** injections for one thread, newest last, at most the last 200 */
   "recall.injections": [{ threadId: string; since?: number }, MemoryInjection[]];
   /** Read-only: chat titles and project names for ids the page would otherwise show raw. null = unknown. */
+  "settings.get": [{}, SettingView[]];
+  /** Saves a bb override and returns every setting. The key is tested before it is saved. */
+  "settings.set": [{ key: SettingKey; value: SettingValue }, SettingView[]];
+  /** Drops the bb override, so ~/.honcho/config.json or the default applies again. */
+  "settings.reset": [{ key: SettingKey }, SettingView[]];
   "labels.get": [{ threadIds?: string[]; projectIds?: string[] }, { threads: Record<string, string | null>; projects: Record<string, string | null> }];
 }

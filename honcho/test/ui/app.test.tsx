@@ -7,7 +7,7 @@ import { statusLine } from "../../ui/format";
 
 afterEach(cleanup);
 
-const status = (patch: Partial<ThreadMemoryStatus>): ThreadMemoryStatus => ({ threadId: "t1", state: "saving", lastUploadAt: null, queued: 0, scope: "bb", ...patch });
+const status = (patch: Partial<ThreadMemoryStatus>): ThreadMemoryStatus => ({ threadId: "t1", state: "saving", lastUploadAt: null, queued: 0, scope: "bb", pausedBy: null, ...patch });
 const props = { threadId: "t1", projectId: "p1", environment: null };
 
 async function app() {
@@ -110,6 +110,18 @@ describe("thread info row", () => {
     await paused.findByText(/memory · paused/);
     fireEvent.click(paused.getByText("resume"));
     await waitFor(() => expect(paused.inspection.rpcCalls.find((c) => c.method === "pause.set")?.input).toEqual({ kind: "thread", id: "t1", paused: false }));
+  });
+
+  it("sends a group pause to Groups by pausedBy, not by the reason text", async () => {
+    const a = await app();
+    const group = renderSlot(a.threadInfoRows[0]!, props, { rpc: { "thread.status": () => status({ state: "paused", pausedBy: "group", reason: "any wording" }), "pause.set": () => ({ ok: true }) } });
+    fireEvent.click(await group.findByText("Manage group"));
+    expect(group.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", path: "memory", options: { subPath: "groups" } });
+    expect(group.inspection.rpcCalls.some((c) => c.method === "pause.set")).toBe(false);
+    group.lifecycle.unmount();
+    const thread = renderSlot(a.threadInfoRows[0]!, props, { rpc: { "thread.status": () => status({ state: "paused", pausedBy: "thread", reason: "Memory is paused for this group." }), "pause.set": () => ({ ok: true }) } });
+    await thread.findByText("resume");
+    expect(thread.queryByText("Manage group")).toBeNull();
   });
 
   it("does not offer a toggle for a thread that isn't captured, and keeps open memory", async () => {

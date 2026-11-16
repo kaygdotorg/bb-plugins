@@ -4,7 +4,7 @@
 import { defineRpcContract, experimental_PluginRpcRefusal, type BbPluginApi, type StandardSchemaV1 } from "@get-bb/plugin-sdk";
 import type {
   ActivityKind, BackfillService, CaptureService, ConnectionView, Deps, HarnessService, MemoryInjection,
-  PrivacySettings, RecallService, RpcMethods,
+  PrivacySettings, RecallService, RpcMethods, SettingKey,
 } from "./contract.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -14,6 +14,7 @@ import { PROVIDER_PEERS } from "./mapping.js";
 import { createKeyService } from "./keys.js";
 import type { HonchoSettings } from "./settings.js";
 import { createGroupService } from "./groups.js";
+import { createSettingsService, SETTING_KEYS } from "./settings-service.js";
 
 export interface Services {
   settings?: HonchoSettings;
@@ -23,6 +24,8 @@ export interface Services {
   harness: HarnessService;
   backfill: BackfillService;
   deps: Deps & { isCloud(): Promise<boolean> };
+  /** ~/.honcho/config.json by default; settings.get reads it to say where each value comes from. */
+  configPath?: string;
   /** bb-secrets values for redaction (privacy.test). */
   secrets?: () => Promise<string[]>;
 }
@@ -82,6 +85,9 @@ export const rpcInputs = {
   "backfill.progress": empty,
   "backfill.stop": empty,
   "recall.injections": z.object({ threadId: text(200), since: z.number().finite().optional() }),
+  "settings.get": empty,
+  "settings.set": z.object({ key: z.enum(SETTING_KEYS as [SettingKey, ...SettingKey[]]), value: z.union([z.string().max(16_000), z.number().finite(), z.boolean()]) }),
+  "settings.reset": z.object({ key: z.enum(SETTING_KEYS as [SettingKey, ...SettingKey[]]) }),
   "labels.get": z.object({ threadIds: z.array(text(200)).max(200).optional(), projectIds: z.array(text(200)).max(200).optional() }),
 } satisfies Record<keyof RpcMethods, z.ZodType>;
 
@@ -136,6 +142,9 @@ export const rpcContract = defineRpcContract({
   "backfill.progress": method("backfill.progress"),
   "backfill.stop": method("backfill.stop"),
   "recall.injections": method("recall.injections"),
+  "settings.get": method("settings.get"),
+  "settings.set": method("settings.set"),
+  "settings.reset": method("settings.reset"),
   "labels.get": method("labels.get"),
 });
 
@@ -232,6 +241,11 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
   const kv = bb.storage.kv;
   const keys = createKeyService(bb, deps, services.settings);
   const groups = createGroupService(bb, deps, secrets, async () => compilePatterns((await readPrivacy(kv)).patterns), (group, ids) => { capture.groupForgotten?.(group); recall.forgetConclusions?.(ids); });
+  const settingsService = services.settings ? createSettingsService({
+    settings: services.settings, config: () => deps.config(), isCloud: () => deps.isCloud(),
+    replaceKey: (apiKey) => keys.replace(apiKey), configPath: services.configPath,
+  }) : null;
+  const settingsOrRefuse = () => settingsService ?? (() => { throw new experimental_PluginRpcRefusal({ code: "invalid", message: "Settings are unavailable." }); })();
   const ok = { ok: true } as const;
   /** Tells open pages that durable state changed; they refetch over rpc. */
   const changed = (what: string) => { try { bb.realtime.publish("changed", { what }); } catch { /* best effort */ } };
@@ -374,6 +388,9 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
     "backfill.progress": () => backfill.progress(),
     "backfill.stop": async () => { await backfill.stop(); changed("backfill"); return ok; },
     "recall.injections": ({ threadId, since }) => recall.injections({ threadId, since }),
+    "settings.get": () => settingsOrRefuse().list(),
+    "settings.set": async ({ key, value }) => { const result = await settingsOrRefuse().set(key, value); probe = null; changed("settings"); return result; },
+    "settings.reset": async ({ key }) => { const result = await settingsOrRefuse().reset(key); probe = null; changed("settings"); return result; },
     "labels.get": async ({ threadIds = [], projectIds = [] }) => {
       const pick = async (ids: string[], read: (id: string) => Promise<string | null | undefined>) => {
         const out: Record<string, string | null> = {};

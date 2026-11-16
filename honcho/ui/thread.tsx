@@ -14,9 +14,10 @@ function useThreadMemory(threadId: string) {
   const remote = useRemote("thread.status", { threadId }, { pollMs: 15_000 });
   const now = useNow();
   const status = remote.data;
+  const groupPaused = status?.pausedBy === "group";
   const toggle = async () => {
     if (!status || status.state === "not-captured") return;
-    if (status.reason === "Memory is paused for this group.") { nav.toPluginPanel(MEMORY_PATH, { subPath: "groups" }); return; }
+    if (groupPaused) { nav.toPluginPanel(MEMORY_PATH, { subPath: "groups" }); return; }
     await rpc.call("pause.set", { kind: "thread", id: threadId, paused: status.state !== "paused" });
     await remote.refetch();
   };
@@ -24,7 +25,7 @@ function useThreadMemory(threadId: string) {
   const line = status ? statusLine(status, status.queued, now) : remote.error ? "memory · offline" : STATUS_LOADING;
   const clickable = status !== null && status.state !== "not-captured";
   const title = status
-    ? status.reason === "Memory is paused for this group."
+    ? groupPaused
       ? "Memory is paused for this group. Open Groups to resume it."
       : status.state === "not-captured"
       ? status.reason ?? "memory isn't saving this chat"
@@ -32,7 +33,7 @@ function useThreadMemory(threadId: string) {
         ? "memory is paused for this chat. click to start saving it again"
         : `click to stop saving this chat to memory${status.reason ? `. ${status.reason}` : ""}`
     : remote.error ?? "checking whether memory is saving this chat";
-  return { line, clickable, title, toggle, status };
+  return { line, clickable, title, toggle, status, groupPaused };
 }
 
 /** The card row. The same status shows as a context segment when the pane has no card. */
@@ -52,7 +53,7 @@ export function ThreadInfoStatusRow({ threadId }: ExperimentalThreadInfoProps) {
       <span className="flex min-w-0 max-w-full flex-col gap-1">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 break-words text-xs" title={m.status?.scope ? GROUP_HINT : undefined}>{m.line}</span>
-          {m.clickable ? <button type="button" title={m.title} aria-label={m.status?.reason === "Memory is paused for this group." ? "Manage paused group" : `${paused ? "resume" : "pause"} memory for this chat`} onClick={() => void m.toggle()} className={control}>{m.status?.reason === "Memory is paused for this group." ? "Manage group" : paused ? "resume" : "pause"}</button> : null}
+          {m.clickable ? <button type="button" title={m.title} aria-label={m.groupPaused ? "Manage paused group" : `${paused ? "resume" : "pause"} memory for this chat`} onClick={() => void m.toggle()} className={control}>{m.groupPaused ? "Manage group" : paused ? "resume" : "pause"}</button> : null}
           <button type="button" onClick={() => nav.toPluginPanel(MEMORY_PATH)} className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">open memory</button>
         </span>
         {m.status?.scope ? <span className="text-2xs text-muted-foreground">group: {GROUP_HINT}</span> : null}

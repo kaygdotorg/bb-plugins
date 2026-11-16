@@ -3,6 +3,8 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { ActivityEntry, Deps, RpcMethods } from "../../lib/contract";
 import { PRIVACY_DEFAULTS, PROBE_TIMEOUT_MS, registerRpc, resolvePeer, type Services } from "../../lib/rpc-server";
 import { HonchoError } from "../../lib/honcho-client";
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { defineSettings } from "../../lib/settings";
 
 function fakeBb() {
   const handlers: Record<string, (input: any) => any> = {};
@@ -231,3 +233,26 @@ describe("labels.get", () => {
     expect(await call("labels.get", {})).toEqual({ threads: {}, projects: {} });
   });
 });
+
+describe("settings rpc", () => {
+  it("wires settings.get/set/reset to the one settings handle and tells open pages", async () => {
+    const { bb, call, published } = fakeBb();
+    const host = createFakePluginHost({ pluginId: "honcho" });
+    const { services } = fakeServices();
+    registerRpc(bb, { ...services, settings: defineSettings(host.bb), configPath: "/nonexistent/honcho-config.json" });
+    expect((await call("settings.get")).find((v) => v.key === "workspace")).toMatchObject({ source: "default" });
+    const after = await call("settings.set", { key: "workspace", value: "mine" });
+    expect(after.find((v) => v.key === "workspace")).toMatchObject({ source: "bb" });
+    expect(published).toContainEqual(["changed", { what: "settings" }]);
+    expect((await call("settings.reset", { key: "workspace" })).find((v) => v.key === "workspace")).toMatchObject({ source: "default" });
+    await expect(call("settings.set", { key: "nope" as never, value: 1 })).rejects.toThrow(/Invalid input/);
+    await host.harness.lifecycle.dispose();
+  });
+
+  it("refuses settings calls when no settings handle was wired", async () => {
+    const { bb, call } = fakeBb();
+    registerRpc(bb, fakeServices().services);
+    await expect(call("settings.get")).rejects.toThrow(/unavailable/);
+  });
+});
+

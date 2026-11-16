@@ -50,13 +50,13 @@ export const clampHookBudget = (value: unknown): number =>
 
 export const RECALL_SETTING_DESCRIPTORS = {
   codexUseBbTools: {
-    type: "boolean", label: "Give Codex the bb honcho tools",
-    description: "Off keeps codex on its own honcho MCP tools (machines that were not handed over).",
+    type: "boolean", label: "Give Codex bb's memory tools",
+    description: "Off: Codex keeps using its own Honcho tools. Turn it on once the old Honcho plugin for Codex is turned off on this computer.",
     default: false,
   },
   hookBudgetMs: {
-    type: "number", label: "Per-turn recall hook budget (ms)",
-    description: `How long the harness prompt hook waits for this turn's memory: 0 to ${MAX_HOOK_BUDGET_MS} ms (0 never waits).`,
+    type: "number", label: "Recall wait time (ms)",
+    description: `How long Claude Code and Codex wait for memory before each message, from 0 to ${MAX_HOOK_BUDGET_MS} ms. 0 never waits.`,
     experimental_schema: z.number().int().min(0).max(MAX_HOOK_BUDGET_MS),
     default: DEFAULT_HOOK_BUDGET_MS,
   },

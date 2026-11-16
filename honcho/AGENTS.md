@@ -20,7 +20,8 @@ Entry points:
 
 Shared (`lib/`):
 - `contract.ts`: the service interfaces and the `RpcMethods` map between the server and the UI.
-- `settings.ts`: **every** bb setting, in one `bb.settings.define` call, plus `settingsView` (sync and async views handed to the slices). Add a setting here, never in a slice; bb rejects a key defined twice.
+- `settings.ts`: **every** bb setting, in one `bb.settings.define` call, plus `settingsView` (sync and async views handed to the slices). Add a setting here, never in a slice; bb rejects a key defined twice. `PLAIN_SETTING_DESCRIPTORS` holds the plain-words text Memory › Settings shows; `SETTING_DESCRIPTORS` (what bb's plugin settings page shows) appends "Also in Memory › Settings." to each description.
+- `settings-service.ts`: `settings.get|set|reset` for Memory › Settings. Each value's source is `config-file`, `bb` or `default` (bb reports effective values only, so a stored value equal to its default reads as `default`). Writes go through the settings handle's `experimental_set` (`null` drops the override); the key only through `keys.replace`, and it is never returned.
 - `deps.ts`: `createDeps`: config (file plus setting overrides), the Honcho client, the outbox and the activity log.
 - `host-contract.ts`: the merged host contract and `createHostClient`, the plugin's one host client.
 - `config.ts`, `honcho-client.ts`, `mapping.ts`, `transform.ts`, `redact.ts`, `outbox.ts`, `activity.ts`: config file reading, the Honcho v3 client, bb-to-Honcho naming, event-to-message transform, redaction, the durable outbox, and the activity ring buffer.
@@ -35,7 +36,7 @@ Slices (`lib/<slice>/`):
 - `tools/`: `registerTools`, the `honcho_*` agent tools. They share recall's store, so they register after `createRecallService`.
 - `harness/`: `createHarnessService` (connect, hand over, per-step undo), `registerProviderEnv`, and the harness host ops. All harness file edits run in the host worker on the thread's machine.
 - `backfill/`: `createBackfillService`: imports past threads at its own rate. It is resumable, and it stops at each switch-over marker.
-- `ui/`: the Memory page tabs and the thread card components.
+- `ui/`: the Memory page tabs and the thread card components. `ui/settings.tsx` (`SettingsTab`) is the one settings home: sections server, assistants, privacy, import, advanced (collapsed), composed from `connection.tsx`, `keys.tsx`, `peers.tsx` and `privacy.tsx`. It takes `section` or a `settings/<section>` `subPath`.
 
 ## Wiring order (server.ts)
 
