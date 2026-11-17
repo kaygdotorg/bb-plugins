@@ -7,6 +7,8 @@ import type { ChangePlan, ChangeRun, ServerLogs, ServerProblem, ServiceState, St
 import { roleWords } from "../lib/server/status";
 import { useAction, useMemoryRpc, useRemote } from "./data";
 import { Badge, Button, Card, cx, inputClass, type Tone } from "./primitives";
+import { RotateKeys } from "./rotate-keys";
+import { ServerModels } from "./server-models";
 
 const LAYOUT_WORDS = { "native-systemd": "systemd services", podman: "podman containers", none: "no Honcho server found" } as const;
 const STATE_WORDS: Record<ServiceState["active"], { label: string; tone: Tone }> = {
@@ -193,6 +195,8 @@ export function YourServer() {
   const plans = useServerPlan(() => void remote.refetch());
   const probe = useAction();
   const [logsFor, setLogsFor] = useState<ServiceState["role"] | null>(null);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const view = remote.data;
 
   if (!view) {
@@ -265,6 +269,13 @@ export function YourServer() {
       {plans.error ? <p role="alert" className="text-xs text-destructive">{plans.error}</p> : null}
       {plans.dialog}
       {view.running && !plans.open ? <Card className="p-3"><RunLog run={view.running} /></Card> : null}
+      {p && (p.layout === "native-systemd" || p.layout === "podman") ? (
+        <>
+          {/* Mounted only while open: the models screen reads the server over SSH. */}
+          <details className="space-y-3" onToggle={(e) => setModelsOpen((e.currentTarget as HTMLDetailsElement).open)}><summary className="cursor-pointer text-sm font-medium leading-5">Models</summary>{modelsOpen ? <div className="pt-3"><ServerModels /></div> : null}</details>
+          <details className="space-y-3" onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}><summary className="cursor-pointer text-sm font-medium leading-5">Advanced</summary>{advancedOpen ? <div className="pt-3"><RotateKeys /></div> : null}</details>
+        </>
+      ) : null}
     </section>
   );
 }

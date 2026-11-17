@@ -99,10 +99,8 @@ export interface ChangeContext {
   /** Reads a bb secret the user entered through bb's secrets prompt (e.g. a provider key). Never logged. */
   secret(name: string): Promise<string | null>;
   /**
-   * Hands a secret a step produced (e.g. the admin key bootstrap mints) to the
-   * caller who confirmed the plan, once. The engine never logs, stores or
-   * returns it in the ChangeRun. Absent when the engine can't hand one back;
-   * a step that would mint a secret then fails before minting.
+   * Hands a secret the change produced (e.g. a newly minted key) to the user once, outside the
+   * log, the plan, RPC results and activity. Optional: without it the value is only installed.
    */
   secretOutput?(name: string, value: string): void;
 }

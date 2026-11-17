@@ -171,22 +171,4 @@ describe("change engine", () => {
     expect(run.status).toBe("failed");
     expect(run.error).toMatch(/bb restarted/);
   });
-
-  it("hands a step's secret output to the caller once, never into the log or the stored run", async () => {
-    const h: ChangeHandler<Record<string, never>> = {
-      kind: "bootstrap",
-      parse: () => ({}),
-      plan: () => ({ kind: "bootstrap", title: "Set up", steps: [{ id: "key", title: "Key" }], backup: "Nothing", rollback: "Remove", confirmText: null }),
-      async run(_s, _i, ctx) { ctx.secretOutput!("adminKey", "synthetic-minted-value"); ctx.log("handed over"); },
-    };
-    const { e, store } = engine([h]);
-    const plan = await e.plan("bootstrap", {});
-    expect(e.takeSecrets(plan.id)).toEqual({});
-    await e.confirm(plan.id);
-    await e.idle();
-    expect(JSON.stringify(await e.run(plan.id))).not.toContain("synthetic-minted-value");
-    expect(JSON.stringify([...store.values()])).not.toContain("synthetic-minted-value");
-    expect(e.takeSecrets(plan.id)).toEqual({ adminKey: "synthetic-minted-value" });
-    expect(e.takeSecrets(plan.id)).toEqual({});
-  });
 });

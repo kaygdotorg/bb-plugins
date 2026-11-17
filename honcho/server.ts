@@ -12,6 +12,8 @@ import { defineSettings, settingsView } from "./lib/settings.js";
 import { OPS_HANDLERS } from "./lib/server/ops-handlers.js";
 import { podmanHandlers } from "./lib/server/podman-changes.js";
 import { createServerService } from "./lib/server/service.js";
+import { createServerKeys, newKeysFile } from "./lib/server/models-service.js";
+import { createKeyService } from "./lib/keys.js";
 import { runScript } from "./lib/server/ssh.js";
 import { registerTools } from "./lib/tools/index.js";
 
@@ -130,10 +132,18 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
 
   // 6. The Honcho server the plugin looks after (Q63-Q67): probe, problems, logs and planned changes.
   // It runs only the plugin's own scripts over `ssh -o BatchMode=yes` (or locally), on demand.
+  // Models (Q68) and key rotation (Q69): the models screen's service and their two handlers.
+  // Their profile comes from the server service below, read only when a page or change asks.
+  const serverKeys = createServerKeys({
+    bb, host, deps, settings, runner: runScript,
+    profile: async () => (await server.get()).profile,
+    replaceKey: (apiKey) => createKeyService(bb, deps, settings).replace(apiKey),
+  });
   const server = createServerService(bb, {
     runner: runScript,
     settings: { serverSsh: view.serverSsh },
-    handlers: [...OPS_HANDLERS, ...podmanHandlers],
+    handlers: [...OPS_HANDLERS, ...serverKeys.handlers, ...podmanHandlers],
+    secretOutput: newKeysFile(),
     workspace: async () => (await deps.config()).config.workspace,
     denyValues: async () => [...(await deps.config().then(r => r.keys, () => [] as string[])), ...(await secretValues())],
     patterns: async () => compile((await readPrivacy(bb.storage.kv)).patterns),
@@ -142,7 +152,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
 
   // 7. CLI and the Memory page's RPC.
   registerCli(bb, { capture, backfill, harness });
-  registerRpc(bb, { capture, recall, harness, backfill, deps, settings, secrets: secretValues, server });
+  registerRpc(bb, { capture, recall, harness, backfill, deps, settings, secrets: secretValues, server, serverModels: serverKeys.models });
 
   // 8. Start. Event listeners register now, inside the factory, as bb requires.
   // The work that talks to Honcho runs as background services, which bb starts

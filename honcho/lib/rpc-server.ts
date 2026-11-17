@@ -31,6 +31,8 @@ export interface Services {
   secrets?: () => Promise<string[]>;
   /** The Honcho server the plugin looks after (server.*). */
   server?: ServerService;
+  /** Q68: the server's models screen (lib/server/models-service.ts). */
+  serverModels?: import("./server/models-service.js").ServerModelsService;
 }
 
 // Output schemas only carry the types (handlers return JSON-safe values). Inputs are real zod schemas.
@@ -104,6 +106,9 @@ export const rpcInputs = {
   "server.confirm": z.object({ planId: text(200), typed: z.string().max(500).optional() }),
   "server.run": z.object({ planId: text(200) }),
   "server.cancel": z.object({ planId: text(200) }),
+  "server.models.get": empty,
+  "server.models.requestKey": z.object({ name: z.string().regex(/^[A-Z][A-Z0-9_]{0,100}_API_KEY$/) }),
+  "server.models.keyStatus": z.object({ names: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,100}_API_KEY$/)).max(20) }),
 } satisfies Record<keyof RpcMethods, z.ZodType>;
 
 /** Validates one method's input; failures become a clean refusal that never echoes the value. */
@@ -172,6 +177,9 @@ export const rpcContract = defineRpcContract({
   "server.confirm": method("server.confirm"),
   "server.run": method("server.run"),
   "server.cancel": method("server.cancel"),
+  "server.models.get": method("server.models.get"),
+  "server.models.requestKey": method("server.models.requestKey"),
+  "server.models.keyStatus": method("server.models.keyStatus"),
 });
 
 // ---------- peers ----------
@@ -280,6 +288,12 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
       if (error instanceof Error && (error.name === "ChangeRefused" || error.name === "ServerScriptError")) throw new experimental_PluginRpcRefusal({ code: "invalid", message: error.message });
       throw error;
     }
+  };
+  /** The models screen refuses in plain words; its errors never carry server output. */
+  const onModels = async <T>(fn: (m: NonNullable<Services["serverModels"]>) => Promise<T>): Promise<T> => {
+    if (!services.serverModels) throw new experimental_PluginRpcRefusal({ code: "invalid", message: "Server management isn't set up." });
+    try { return await fn(services.serverModels); }
+    catch (error) { throw new experimental_PluginRpcRefusal({ code: "invalid", message: error instanceof Error ? error.message : "The server step failed." }); }
   };
   const settingsOrRefuse = () => settingsService ?? (() => { throw new experimental_PluginRpcRefusal({ code: "invalid", message: "Settings are unavailable." }); })();
   const ok = { ok: true } as const;
@@ -459,6 +473,9 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
     "server.confirm": ({ planId, typed }) => onServer(server => server.confirm(planId, typed)),
     "server.run": ({ planId }) => onServer(server => server.run(planId)),
     "server.cancel": ({ planId }) => onServer(server => server.cancel(planId)),
+    "server.models.get": () => onModels((m) => m.get()),
+    "server.models.requestKey": ({ name }) => onModels((m) => m.requestKey(name)),
+    "server.models.keyStatus": ({ names }) => onModels((m) => m.keyStatus(names)),
   } satisfies { [K in keyof RpcMethods]: (input: RpcMethods[K][0]) => RpcMethods[K][1] | Promise<RpcMethods[K][1]> };
   const validated = Object.fromEntries(Object.entries(handlers).map(([name, fn]) => [
     name, async (input: unknown) => (fn as (i: unknown) => unknown)(parseInput(name as keyof RpcMethods, input)),

@@ -283,4 +283,10 @@ export interface RpcMethods {
   "server.run": [{ planId: string }, ChangeRun];
   /** Drops an unconfirmed plan, or stops a running change (its rollback still runs). */
   "server.cancel": [{ planId: string }, { ok: true; run: ChangeRun | null }];
+  /** Q68: the model behind each job on the server. Non-secret fields only; keys report only whether they are set. */
+  "server.models.get": [{}, import("./server/models.js").ModelsView];
+  /** Q68: opens bb's secrets form (in a new chat) for one provider key, e.g. LLM_OPENAI_API_KEY. */
+  "server.models.requestKey": [{ name: string }, { threadId: string | null }];
+  /** Q68: which of these provider keys were entered in bb (names only). */
+  "server.models.keyStatus": [{ names: string[] }, { set: string[] }];
 }
