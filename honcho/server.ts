@@ -12,7 +12,10 @@ import { defineSettings, settingsView } from "./lib/settings.js";
 import { OPS_HANDLERS } from "./lib/server/ops-handlers.js";
 import { podmanHandlers } from "./lib/server/podman-changes.js";
 import { createServerService } from "./lib/server/service.js";
-import { createServerKeys, newKeysFile } from "./lib/server/models-service.js";
+import { createServerKeys, newKeyName, newKeysFile, readNewKey } from "./lib/server/models-service.js";
+import { useNewServer } from "./lib/server/adopt.js";
+import { NEW_SERVER_KEY } from "./lib/server/podman-changes.js";
+import { HonchoClient } from "./lib/honcho-client.js";
 import { createKeyService } from "./lib/keys.js";
 import { runScript } from "./lib/server/ssh.js";
 import { registerTools } from "./lib/tools/index.js";
@@ -139,11 +142,21 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     profile: async () => (await server.get()).profile,
     replaceKey: (apiKey) => createKeyService(bb, deps, settings).replace(apiKey),
   });
+  const saveNewKey = newKeysFile();
   const server = createServerService(bb, {
     runner: runScript,
     settings: { serverSsh: view.serverSsh },
     handlers: [...OPS_HANDLERS, ...serverKeys.handlers, ...podmanHandlers],
-    secretOutput: newKeysFile(),
+    secretOutput: saveNewKey,
+    // Switching to a server bb set up: its admin key is read here, on bb's machine, never through the page.
+    adopt: facts => useNewServer({
+      settings,
+      invalidate: () => deps.invalidate(),
+      readAdminKey: () => readNewKey(newKeyName(NEW_SERVER_KEY)),
+      mintWorkspaceKey: async (baseUrl, adminKey, workspace) => (await new HonchoClient({ baseUrl, apiKey: adminKey, workspace }).createKey({ workspace })).key,
+      saveKey: saveNewKey,
+      replaceKey: key => createKeyService(bb, deps, settings).replace(key),
+    }, facts),
     workspace: async () => (await deps.config()).config.workspace,
     denyValues: async () => [...(await deps.config().then(r => r.keys, () => [] as string[])), ...(await secretValues())],
     patterns: async () => compile((await readPrivacy(bb.storage.kv)).patterns),

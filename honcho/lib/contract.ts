@@ -6,7 +6,7 @@ import type { ConfigResult } from "./config.js";
 import type { HonchoClient, Conclusion } from "./honcho-client.js";
 import type { Outbox } from "./outbox.js";
 import type { SettingKey } from "./settings.js";
-import type { ChangePlan, ChangeRun, ServerLogs, ServerView, ServiceState } from "./server/types.js";
+import type { ChangePlan, ChangeRun, ServerBackups, ServerLogs, ServerView, ServiceState, UseNewResult } from "./server/types.js";
 
 // ---------- activity (written by every slice, read by the Memory page) ----------
 
@@ -275,14 +275,18 @@ export interface RpcMethods {
   "server.probe": [{}, ServerView];
   /** One service's journal tail (at most 500 lines), redacted. */
   "server.logs": [{ role: ServiceState["role"]; lines?: number }, ServerLogs];
-  /** Builds a change plan (steps, backup, rollback). Nothing runs until server.confirm. */
-  "server.plan": [{ kind: ChangePlan["kind"]; input?: unknown }, ChangePlan];
+  /** Builds a change plan (steps, backup, rollback). Nothing runs until server.confirm. `target`: set up a new server there (bootstrap only). */
+  "server.plan": [{ kind: ChangePlan["kind"]; input?: unknown; target?: string }, ChangePlan];
   /** Checks the typed confirmation and starts the run. */
   "server.confirm": [{ planId: string; typed?: string }, ChangeRun];
   /** The run's live state; poll it (or follow "changed" {what:"server"}) while it runs. */
   "server.run": [{ planId: string }, ChangeRun];
   /** Drops an unconfirmed plan, or stops a running change (its rollback still runs). */
   "server.cancel": [{ planId: string }, { ok: true; run: ChangeRun | null }];
+  /** The server's saved database dumps, newest first. Read-only. */
+  "server.backups": [{}, ServerBackups];
+  /** After a finished set-up: switch bb to the new server (address, workspace, server login) and install its key server-side. */
+  "server.useNew": [{ planId: string }, UseNewResult];
   /** Q68: the model behind each job on the server. Non-secret fields only; keys report only whether they are set. */
   "server.models.get": [{}, import("./server/models.js").ModelsView];
   /** Q68: opens bb's secrets form (in a new chat) for one provider key, e.g. LLM_OPENAI_API_KEY. */

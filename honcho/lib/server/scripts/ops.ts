@@ -150,3 +150,20 @@ fi
 journalctl $flag -u "$unit" -n "$n" --no-pager -o short-iso 2>&1 | tail -n "$n"
 printf '{"ok":true}\n'
 `;
+
+/** $1 backup dir. Lists the native dumps (*.dump), newest first. Read-only. */
+export const NATIVE_LIST_BACKUPS_SCRIPT = String.raw`
+set -u
+export LC_ALL=C
+dir="$1"
+out=""
+if [ -d "$dir" ]; then
+  for f in $(ls -1t "$dir" 2>/dev/null); do
+    case "$f" in *.dump) ;; *) continue ;; esac
+    case "$f" in *[!A-Za-z0-9._-]*) continue ;; esac
+    s=$(stat -c '%s %Y' "$dir/$f" 2>/dev/null) || continue
+    out="$out{\"name\":\"$f\",\"bytes\":$(printf '%s' "$s" | cut -d' ' -f1),\"at\":$(printf '%s' "$s" | cut -d' ' -f2)},"
+  done
+fi
+printf '{"ok":true,"backups":[%s]}\n' "$(printf '%s' "$out" | sed 's/,$//')"
+`;

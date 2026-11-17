@@ -1,7 +1,7 @@
 // "Your server" in Settings › Server (Q63-Q67): the server bb looks after over SSH, its services,
 // problems with one fix each, logs, and the planned changes. PlanDialog and RunLog are shared: every
 // server change (restart, backup, update, models, keys, migration) shows its plan and live log here.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import type { ChangePlan, ChangeRun, ServerLogs, ServerProblem, ServiceState, StepLog } from "../lib/server/types";
 import { roleWords } from "../lib/server/status";
@@ -9,6 +9,7 @@ import { useAction, useMemoryRpc, useRemote } from "./data";
 import { Badge, Button, Card, cx, inputClass, type Tone } from "./primitives";
 import { RotateKeys } from "./rotate-keys";
 import { ServerModels } from "./server-models";
+import { Backups, MoveToStandard, SetUpServer, UndoMove } from "./server-setup";
 
 const LAYOUT_WORDS = { "native-systemd": "systemd services", podman: "podman containers", none: "no Honcho server found" } as const;
 const STATE_WORDS: Record<ServiceState["active"], { label: string; tone: Tone }> = {
@@ -62,7 +63,7 @@ export function RunLog({ run, plan }: { run: ChangeRun; plan?: ChangePlan | null
  * A planned change: its steps, what is saved first, how it's undone, the typed confirmation when the
  * plan asks for one, then the live step log. Cancel drops the plan; Stop asks a running change to stop.
  */
-export function PlanDialog({ plan, onClose }: { plan: ChangePlan; onClose(): void }) {
+export function PlanDialog({ plan, onClose, after }: { plan: ChangePlan; onClose(): void; after?(plan: ChangePlan, run: ChangeRun): ReactNode }) {
   const rpc = useMemoryRpc();
   const [run, setRun] = useState<ChangeRun | null>(null);
   const [typed, setTyped] = useState("");
@@ -120,6 +121,7 @@ export function PlanDialog({ plan, onClose }: { plan: ChangePlan; onClose(): voi
           </>
         )}
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+        {run && run.status === "done" && after ? after(plan, run) : null}
         <div className="flex flex-wrap items-center gap-2">
           {!run ? (
             <>
@@ -139,13 +141,16 @@ export function PlanDialog({ plan, onClose }: { plan: ChangePlan; onClose(): voi
   );
 }
 
-/** Opens a plan for one kind of change; render `dialog` where it should show. */
-export function useServerPlan(onClosed?: () => void) {
+/**
+ * Opens a plan for one kind of change; render `dialog` where it should show. `target` names another
+ * server (setting up a new one); `after` renders under a finished run (the set-up's "Use it" offer).
+ */
+export function useServerPlan(onClosed?: () => void, after?: (plan: ChangePlan, run: ChangeRun) => ReactNode) {
   const rpc = useMemoryRpc();
   const [plan, setPlan] = useState<ChangePlan | null>(null);
   const { busy, error, run } = useAction();
-  const start = (kind: ChangePlan["kind"], input: unknown = {}) => void run(`plan:${kind}`, async () => { setPlan(await rpc.call("server.plan", { kind, input })); });
-  const dialog = plan ? <PlanDialog key={plan.id} plan={plan} onClose={() => { setPlan(null); onClosed?.(); }} /> : null;
+  const start = (kind: ChangePlan["kind"], input: unknown = {}, target?: string) => void run(`plan:${kind}`, async () => { setPlan(await rpc.call("server.plan", target ? { kind, input, target } : { kind, input })); });
+  const dialog = plan ? <PlanDialog key={plan.id} plan={plan} after={after} onClose={() => { setPlan(null); onClosed?.(); }} /> : null;
   return { start, dialog, busy, error, open: plan !== null };
 }
 
@@ -203,7 +208,12 @@ export function YourServer() {
     return remote.error ? <p className="text-xs text-muted-foreground">Your server: {remote.error}</p> : null;
   }
   if (!view.target) {
-    return <p className="text-xs text-muted-foreground">Fill in Server login (SSH) above and bb shows your Honcho server here: its services, problems and logs, and it can restart, back up and update it.</p>;
+    return (
+      <section aria-label="Your server" className="space-y-2">
+        <p className="text-xs text-muted-foreground">Fill in Server login (SSH) above and bb shows your Honcho server here: its services, problems and logs, and it can restart, back up and update it.</p>
+        <SetUpServer onDone={() => void remote.refetch()} />
+      </section>
+    );
   }
   const p = view.profile;
   const fix = (action: string) => fixAction(action, {
@@ -266,6 +276,9 @@ export function YourServer() {
           <Button disabled={busy} onClick={() => plans.start("upgrade")}>Update</Button>
         </div>
       ) : null}
+      {p?.layout === "native-systemd" ? <MoveToStandard profile={p} busy={busy} start={plans.start} /> : null}
+      {p?.layout === "podman" && p.podman?.nativeKept ? <UndoMove busy={busy} start={plans.start} /> : null}
+      {p && (p.layout === "native-systemd" || p.layout === "podman") ? <Backups busy={busy} start={plans.start} /> : null}
       {plans.error ? <p role="alert" className="text-xs text-destructive">{plans.error}</p> : null}
       {plans.dialog}
       {view.running && !plans.open ? <Card className="p-3"><RunLog run={view.running} /></Card> : null}

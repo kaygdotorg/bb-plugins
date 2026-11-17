@@ -32,10 +32,36 @@ const layoutSchema = {
 };
 const whoSchema = { user: z.string().optional(), prefix: z.string().optional() };
 
-/** Who and which: the podman user and name prefix every script starts with. */
-function who(input: { user?: string; prefix?: string }): [string, string] {
-  const l = podmanLayout({ user: input.user, prefix: input.prefix });
+/**
+ * Who and which: the podman user and name prefix every script starts with. What the page passes
+ * wins; otherwise the probed server's own (root finds podman servers run by other users).
+ */
+function who(input: { user?: string; prefix?: string }, profile?: ServerProfile): [string, string] {
+  const l = podmanLayout({ user: input.user ?? profile?.podman?.user ?? undefined, prefix: input.prefix ?? profile?.podman?.prefix ?? undefined });
   return [l.user, l.prefix];
+}
+
+/** Used when the default user is taken by something else (hd02 runs its native server as honcho). */
+export const FALLBACK_USER = "honcho-pod";
+
+/**
+ * The user a new podman server runs as. A login that isn't root can only run it as itself. As root,
+ * the default is honcho, then honcho-pod when honcho already exists and isn't one bb set up; a name
+ * the page passes is refused when it belongs to something else. Pure: it reads the probe's accounts.
+ */
+export function podmanUser(requested: string | undefined, profile: ServerProfile): string {
+  const login = profile.user ?? null;
+  const where = profile.hostname || profile.target;
+  const taken = (name: string) => (profile.accounts ?? []).some(a => a.name === name && a.exists && !a.ours);
+  if (requested) {
+    if (requested !== login && taken(requested)) {
+      throw new Error(`The user ${requested} already exists on ${where} and bb didn't set it up, so bb won't run its server there. Pick another name, like ${taken(FALLBACK_USER) ? "honcho-bb" : FALLBACK_USER}.`);
+    }
+    return requested;
+  }
+  if (login && login !== "root") return login;
+  for (const name of [PODMAN_DEFAULTS.user, FALLBACK_USER]) if (!taken(name)) return name;
+  throw new Error(`The users ${PODMAN_DEFAULTS.user} and ${FALLBACK_USER} already exist on ${where} and bb didn't set them up. Type a new user name for the server, like honcho-bb.`);
 }
 
 /** A Honcho image from a tag (v3.6.1) or a full image name. */
@@ -81,8 +107,8 @@ const step = (id: string, title: string, detail?: string): PlanStep => detail ? 
 const bootstrapSchema = z.object({ ...layoutSchema, workspace: z.string().regex(NAME).default("hermes") }).strict();
 export type BootstrapInput = z.infer<typeof bootstrapSchema>;
 
-function bootstrapLayout(input: BootstrapInput): PodmanLayout {
-  return podmanLayout({ ...input, images: input.images });
+function bootstrapLayout(input: BootstrapInput, profile?: ServerProfile): PodmanLayout {
+  return podmanLayout({ ...input, user: profile ? podmanUser(input.user, profile) : input.user, images: input.images });
 }
 
 export const bootstrapHandler: ChangeHandler<BootstrapInput> = {
@@ -94,7 +120,7 @@ export const bootstrapHandler: ChangeHandler<BootstrapInput> = {
   },
   plan(input, profile) {
     if (profile.layout !== "none") throw new Error("This server already runs Honcho. Set up a new one on another machine, or move this one to podman instead.");
-    const l = bootstrapLayout(input);
+    const l = bootstrapLayout(input, profile);
     const n = layoutNames(l.prefix);
     const where = profile.target === "local" ? "this machine" : profile.target;
     return {
@@ -114,10 +140,11 @@ export const bootstrapHandler: ChangeHandler<BootstrapInput> = {
       backup: "Nothing needs saving: nothing is installed yet.",
       rollback: `If a step fails, bb stops the new services and removes the service files, containers, network, volumes and env files it made. The user ${l.user} stays.`,
       confirmText: null,
+      facts: { target: profile.target, hostname: profile.hostname, user: l.user, prefix: l.prefix, bindAddress: l.bindAddress, apiPort: l.apiPort, workspace: input.workspace },
     };
   },
   async run(stepId, input, ctx) {
-    const l = bootstrapLayout(input);
+    const l = bootstrapLayout(input, ctx.profile);
     const w: [string, string] = [l.user, l.prefix];
     switch (stepId) {
       case "check":
@@ -139,18 +166,20 @@ export const bootstrapHandler: ChangeHandler<BootstrapInput> = {
   async rollback(input, ctx, completed) {
     // From the user step on, the files step may have written part of the layout (check made sure none was there).
     if (!completed.includes("user")) return;
-    const l = bootstrapLayout(input);
+    const l = bootstrapLayout(input, ctx.profile);
     await call(ctx, [l.user, l.prefix], S.UNINSTALL_SCRIPT, { args: ["data"], timeoutMs: 5 * MIN });
   },
 };
 
+/** The name bootstrap hands its admin key out under (saved as HONCHO_NEW_SERVER_ADMIN_KEY). */
+export const NEW_SERVER_KEY = "new-server-admin-key";
 const KEY_UNAVAILABLE = "bb can't receive the new server's admin key here, so it won't set the server up.";
 /** The admin key goes to ctx.secretOutput only: never to the log, the run or an error. */
 async function mintKey(ctx: ChangeContext, w: [string, string]): Promise<void> {
   if (!ctx.secretOutput) throw new Error(KEY_UNAVAILABLE);
   const out = await call<ScriptOut & { key?: string }>(ctx, w, S.KEY_SCRIPT, { quiet: true });
   if (typeof out.key !== "string" || !out.key) throw new Error("The server didn't return an admin key.");
-  ctx.secretOutput("adminKey", out.key);
+  ctx.secretOutput(NEW_SERVER_KEY, out.key);
   ctx.log("Made an admin key and handed it to bb.");
 }
 
@@ -185,7 +214,7 @@ export const upgradePodmanHandler: ChangeHandler<UpgradeInput> = {
   },
   plan(input, profile) {
     requireLayout(profile, "podman", "This server isn't in bb's podman layout. Its own upgrade runs from the server page, or move it to podman first.");
-    const [user, prefix] = who(input);
+    const [user, prefix] = who(input, profile);
     const images = upgradeImages(input);
     const to = images.map(([, image]) => image).join(", ");
     return {
@@ -204,7 +233,7 @@ export const upgradePodmanHandler: ChangeHandler<UpgradeInput> = {
     };
   },
   async run(stepId, input, ctx) {
-    const w = who(input);
+    const w = who(input, ctx.profile);
     switch (stepId) {
       case "backup":
         await call(ctx, w, S.DUMP_SCRIPT, { args: ["pre-upgrade"], timeoutMs: 30 * MIN });
@@ -219,7 +248,7 @@ export const upgradePodmanHandler: ChangeHandler<UpgradeInput> = {
   },
   async rollback(input, ctx, completed) {
     if (!completed.includes("swap")) return;
-    const w = who(input);
+    const w = who(input, ctx.profile);
     await call(ctx, w, S.RESTORE_PREVIOUS_SCRIPT);
     await call(ctx, w, S.UNITS_SCRIPT, { args: ["restart", ...restartRoles(input)], timeoutMs: 15 * MIN });
     try {
@@ -256,7 +285,7 @@ export const backupPodmanHandler: ChangeHandler<BackupInput> = {
   parse(input) { const parsed = backupSchema.parse(input ?? {}); who(parsed); return parsed; },
   plan(input, profile) {
     requireLayout(profile, "podman", "This server isn't in bb's podman layout.");
-    const [user, prefix] = who(input);
+    const [user, prefix] = who(input, profile);
     return {
       kind: "backup",
       title: "Back up the Honcho server",
@@ -268,7 +297,7 @@ export const backupPodmanHandler: ChangeHandler<BackupInput> = {
   },
   async run(stepId, input, ctx) {
     if (stepId !== "dump") throw new Error(`Unknown step ${stepId}.`);
-    await call(ctx, who(input), S.DUMP_SCRIPT, { args: ["backup"], timeoutMs: 30 * MIN });
+    await call(ctx, who(input, ctx.profile), S.DUMP_SCRIPT, { args: ["backup"], timeoutMs: 30 * MIN });
   },
 };
 
@@ -279,13 +308,13 @@ export const restorePodmanHandler: ChangeHandler<RestoreInput> = {
   kind: "restore",
   parse(input) {
     const parsed = restoreSchema.parse(input);
-    const [, prefix] = who(parsed);
-    if (!parsed.backup.startsWith(prefix)) throw new Error("That backup belongs to another server.");
+    who(parsed);
     return parsed;
   },
   plan(input, profile) {
     requireLayout(profile, "podman", "Restoring a backup works on bb's podman layout only.");
-    const [, prefix] = who(input);
+    const [, prefix] = who(input, profile);
+    if (!input.backup.startsWith(prefix)) throw new Error("That backup belongs to another server.");
     return {
       kind: "restore",
       title: `Restore the database from ${input.backup}`,
@@ -302,7 +331,7 @@ export const restorePodmanHandler: ChangeHandler<RestoreInput> = {
     };
   },
   async run(stepId, input, ctx) {
-    const w = who(input);
+    const w = who(input, ctx.profile);
     switch (stepId) {
       case "safety": await call(ctx, w, S.DUMP_SCRIPT, { args: ["pre-restore"], timeoutMs: 30 * MIN }); return;
       case "stop": await call(ctx, w, S.UNITS_SCRIPT, { args: ["stop", "deriver", "api"], timeoutMs: 5 * MIN }); return;
@@ -314,13 +343,13 @@ export const restorePodmanHandler: ChangeHandler<RestoreInput> = {
   },
   async rollback(input, ctx, completed) {
     // Once the services are stopped, a failed restore may have left the database incomplete: put the safety dump back.
-    if (completed.includes("stop")) await restoreDatabase(ctx, who(input), "latest:pre-restore");
+    if (completed.includes("stop")) await restoreDatabase(ctx, who(input, ctx.profile), "latest:pre-restore");
   },
 };
 
 /** Lists a podman server's backups, newest first (for the restore picker). Read-only. */
-export async function listPodmanBackups(runner: ChangeContext["runner"], target: string, input: { user?: string; prefix?: string } = {}): Promise<Array<{ name: string; bytes: number; at: string }>> {
-  const result = await runner(target, S.LIST_BACKUPS_SCRIPT, { args: who(input), timeoutMs: 30_000 });
+export async function listPodmanBackups(runner: ChangeContext["runner"], target: string, input: { user?: string; prefix?: string } = {}, profile?: ServerProfile): Promise<Array<{ name: string; bytes: number; at: string }>> {
+  const result = await runner(target, S.LIST_BACKUPS_SCRIPT, { args: who(input, profile), timeoutMs: 30_000 });
   const out = lastJson<ScriptOut & { backups?: Array<{ name: string; bytes: number; at: number }> }>(result);
   if (!out.ok) throw new Error(out.error ?? "Couldn't list the backups.");
   return (out.backups ?? []).map(b => ({ name: b.name, bytes: b.bytes, at: new Date(b.at * 1000).toISOString() }));
@@ -339,10 +368,10 @@ const migrateSchema = z.object({
 }).strict();
 export type MigrateInput = z.infer<typeof migrateSchema>;
 
-function migrateLayout(input: MigrateInput): PodmanLayout {
+function migrateLayout(input: MigrateInput, profile?: ServerProfile): PodmanLayout {
   const tempPort = input.tempPort ?? input.oldPort + 100;
   if (tempPort === input.oldPort) throw new Error("The temporary port must differ from the old one.");
-  return podmanLayout({ ...input, apiPort: tempPort, images: input.images });
+  return podmanLayout({ ...input, user: profile ? podmanUser(input.user, profile) : input.user, apiPort: tempPort, images: input.images });
 }
 
 /** The old units the migration stops (writers) and turns off at the switch (everything it replaces, plus the updater). */
@@ -365,7 +394,7 @@ export const migrateHandler: ChangeHandler<MigrateInput> = {
   plan(input, profile) {
     requireLayout(profile, "native-systemd", "Only a server installed with systemd services (like hd02) can be moved to podman.");
     if (!profile.envFile) throw new Error("bb couldn't find the old server's env file.");
-    const l = migrateLayout(input);
+    const l = migrateLayout(input, profile);
     const units = nativeUnits(profile);
     if (!units.writers.length) throw new Error("bb couldn't find the old API service.");
     const name = profile.hostname || profile.target;
@@ -391,10 +420,11 @@ export const migrateHandler: ChangeHandler<MigrateInput> = {
       backup: `A dump of the old database. The old database, its env file and the old services are kept as they are; the old services are only stopped and turned off.`,
       rollback: `If a step fails, bb stops the new services, removes them and their data, and turns the old services back on as they were. The old database was never changed, and the dump is kept.`,
       confirmText: name,
+      facts: { user: l.user, prefix: l.prefix, oldPort: input.oldPort },
     };
   },
   async run(stepId, input, ctx) {
-    const l = migrateLayout(input);
+    const l = migrateLayout(input, ctx.profile);
     const w: [string, string] = [l.user, l.prefix];
     const env = envFileOf(ctx.profile);
     const units = nativeUnits(ctx.profile);
@@ -423,7 +453,7 @@ export const migrateHandler: ChangeHandler<MigrateInput> = {
     }
   },
   async rollback(input, ctx, completed) {
-    const l = migrateLayout(input);
+    const l = migrateLayout(input, ctx.profile);
     const w: [string, string] = [l.user, l.prefix];
     const units = nativeUnits(ctx.profile);
     if (completed.includes("user")) await call(ctx, w, S.UNINSTALL_SCRIPT, { args: ["data"], timeoutMs: 5 * MIN });
@@ -436,9 +466,75 @@ function envFileOf(profile: ServerProfile): string {
   return profile.envFile;
 }
 
+// ---- undo a move (podman -> the kept native-systemd services) --------------
+
+const migrateRollbackSchema = z.object({
+  ...whoSchema,
+  /** The port the old API listens on; the new API took it over at the switch. */
+  oldPort: z.number().int().min(1024).max(65535).optional(),
+  nativeScope: z.enum(["system", "user"]).default("system"),
+}).strict();
+export type MigrateRollbackInput = z.infer<typeof migrateRollbackSchema>;
+
+/**
+ * Undoes a finished move: saves the new database, stops the podman services, turns the old
+ * services back on as they were before the move, checks the old API, then removes the podman
+ * services and their data (their dumps stay). The old services' state comes from the record the
+ * move kept on the server, so this applies only while that record is there.
+ */
+export const migrateRollbackHandler: ChangeHandler<MigrateRollbackInput> = {
+  kind: "migrate-rollback",
+  parse(input) { const parsed = migrateRollbackSchema.parse(input ?? {}); who(parsed); return parsed; },
+  plan(input, profile) {
+    requireLayout(profile, "podman", "Only a server that bb moved to podman can be moved back.");
+    if (!profile.podman?.nativeKept) throw new Error("bb has no record of the old services on this server, so it can't move it back.");
+    const [user, prefix] = who(input, profile);
+    const port = input.oldPort ?? profile.apiPort ?? 8000;
+    const name = profile.hostname || profile.target;
+    return {
+      kind: "migrate-rollback",
+      title: `Undo the move of ${name}`,
+      steps: [
+        step("dump", "Save the podman database", `To ~${user}/.local/share/honcho/backups/${prefix}backup-<time>.dump, so what was saved since the move isn't lost.`),
+        step("stop-new", "Stop the podman services", `${prefix}api, ${prefix}deriver, ${prefix}embeddings, ${prefix}cache and ${prefix}db.`),
+        step("start-old", "Turn the old services back on", "As they were before the move: the ones that ran start again, and the ones that started with the server do so again."),
+        step("check-old", `Check the old server on port ${port}`),
+        step("remove-new", "Remove the podman services", "Their service files, containers, volumes and env files. The database dumps stay."),
+      ],
+      backup: "A dump of the podman database, kept on the server. The old server goes back to the database it had before the move: memories saved since then are only in that dump.",
+      rollback: "If the old server doesn't start, bb turns it off again and starts the podman services, so nothing is lost.",
+      confirmText: name,
+      facts: { user, prefix, oldPort: port },
+    };
+  },
+  async run(stepId, input, ctx) {
+    const w = who(input, ctx.profile);
+    const port = input.oldPort ?? ctx.profile.apiPort ?? 8000;
+    switch (stepId) {
+      case "dump": await call(ctx, w, S.DUMP_SCRIPT, { args: ["backup"], timeoutMs: 30 * MIN }); return;
+      case "stop-new": await call(ctx, w, S.UNITS_SCRIPT, { args: ["stop", "deriver", "api", "embeddings", "cache", "db"], timeoutMs: 5 * MIN }); return;
+      case "start-old": await call(ctx, w, S.NATIVE_UNITS_SCRIPT, { args: [input.nativeScope, "restore"], timeoutMs: 5 * MIN }); return;
+      case "check-old": await call(ctx, w, S.PORT_HEALTH_SCRIPT, { args: [String(port), "180"], timeoutMs: 4 * MIN }); return;
+      case "remove-new":
+        // The old server runs again by now: leftovers are tidied up later, never a reason to turn it off.
+        try { await call(ctx, w, S.UNINSTALL_SCRIPT, { args: ["data"], timeoutMs: 5 * MIN }); }
+        catch (error) { ctx.log(`The old server is running again, but bb couldn't remove all of the podman services: ${error instanceof Error ? error.message : String(error)}`); }
+        return;
+      default: throw new Error(`Unknown step ${stepId}.`);
+    }
+  },
+  async rollback(input, ctx, completed) {
+    if (!completed.includes("stop-new") || completed.includes("check-old")) return;
+    const w = who(input, ctx.profile);
+    await call(ctx, w, S.NATIVE_UNITS_SCRIPT, { args: [input.nativeScope, "switch"], timeoutMs: 5 * MIN });
+    await call(ctx, w, S.UNITS_SCRIPT, { args: ["start", "db", "cache", "embeddings", "api", "deriver"], timeoutMs: 15 * MIN });
+    await call(ctx, w, S.HEALTH_SCRIPT, { args: ["600", "with-embeddings"], timeoutMs: 11 * MIN });
+  },
+};
+
 /** Every handler this slice adds; server wiring registers them with the change engine. */
 export const podmanHandlers: ChangeHandler[] = [
-  bootstrapHandler, upgradePodmanHandler, backupPodmanHandler, restorePodmanHandler, migrateHandler,
+  bootstrapHandler, upgradePodmanHandler, backupPodmanHandler, restorePodmanHandler, migrateHandler, migrateRollbackHandler,
 ] as ChangeHandler[];
 
 export { PODMAN_DEFAULTS };

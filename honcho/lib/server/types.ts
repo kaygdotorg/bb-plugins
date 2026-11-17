@@ -41,7 +41,19 @@ export interface ServerProfile {
   queue?: ServerQueue | null;
   /** The server's own health check result (hd02: /var/lib/honcho/health/memory.json). */
   healthCheck?: { ok: boolean; checkedAt: string | null; warnings: string[] } | null;
+  /** podman only: whose containers they are and their name prefix (root also looks at other users'). */
+  podman?: PodmanOwner | null;
+  /** The default podman users (honcho, honcho-pod) on the server: whether each exists, and whether bb set it up. */
+  accounts?: ServerAccount[];
 }
+
+export interface PodmanOwner {
+  user: string;
+  prefix: string;
+  /** A move from systemd services left the old services installed (and their state recorded), so it can be undone. */
+  nativeKept: boolean;
+}
+export interface ServerAccount { name: string; exists: boolean; ours: boolean }
 
 export interface ServerQueue {
   pending: number | null;
@@ -63,7 +75,7 @@ export interface ServerProblem { kind: ServerProblemKind; text: string; fix: { l
 export interface PlanStep { id: string; title: string; detail?: string }
 export interface ChangePlan {
   id: string;
-  kind: "upgrade" | "restart" | "backup" | "restore" | "models" | "rotate-keys" | "bootstrap" | "migrate";
+  kind: "upgrade" | "restart" | "backup" | "restore" | "models" | "rotate-keys" | "bootstrap" | "migrate" | "migrate-rollback";
   title: string;
   steps: PlanStep[];
   /** What is saved before the change, in plain words; null when nothing needs saving. */
@@ -71,6 +83,8 @@ export interface ChangePlan {
   rollback: string | null;
   /** Typed confirmation required (rotate-keys, migrate, restore): the user types this text. */
   confirmText: string | null;
+  /** Non-secret facts about the change for the page (bootstrap: where the new server listens). */
+  facts?: Record<string, string | number>;
   createdAt: string;
   expiresAt: string;
 }
@@ -126,6 +140,19 @@ export interface ServerView {
   /** The change running on this server now, if any. */
   running: ChangeRun | null;
 }
+
+/** server.backups: the server's saved database dumps, newest first. Read-only. */
+export interface ServerBackups {
+  layout: ServerLayout;
+  /** Where they are on the server. */
+  dir: string | null;
+  backups: Array<{ name: string; bytes: number; at: string }>;
+  /** A restore change exists for this layout. */
+  canRestore: boolean;
+}
+
+/** server.useNew: the settings a finished set-up switched bb to. Never the key. */
+export interface UseNewResult { ok: true; baseUrl: string; workspace: string; target: string }
 
 /** server.logs: one service's journal tail, already redacted. */
 export interface ServerLogs { role: ServiceState["role"]; unit: string; text: string; lines: number; redactions: number }

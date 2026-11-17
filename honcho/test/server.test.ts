@@ -174,6 +174,11 @@ describe("plugin factory", () => {
     const h = await load();
     expect(await h.behavior.callRpc("server.get", {})).toEqual({ target: "", profile: null, problems: [], error: null, running: null });
     await expect(h.behavior.callRpc("server.plan", { kind: "restart", input: { role: "api" } })).rejects.toThrow(/Set the server login/);
+    // Setting up a new server may name another machine; nothing else may, and nothing runs for a refusal.
+    await expect(h.behavior.callRpc("server.plan", { kind: "restart", input: { role: "api" }, target: "local" })).rejects.toThrow(/Only setting up a new server/);
+    await expect(h.behavior.callRpc("server.plan", { kind: "bootstrap", input: {}, target: "-oProxyCommand=x" })).rejects.toThrow(/isn't valid/);
+    await expect(h.behavior.callRpc("server.useNew", { planId: "plan_unknown" })).rejects.toThrow(/no new server with that id/);
+    await expect(h.behavior.callRpc("server.backups", {})).rejects.toThrow(/Set the server login/);
     // A login that isn't valid is refused before anything runs.
     const bad = await load({ serverSsh: "-oProxyCommand=x" });
     expect(await bad.behavior.callRpc("server.get", {})).toMatchObject({ target: "-oProxyCommand=x", profile: null, error: "That server login isn't valid." });

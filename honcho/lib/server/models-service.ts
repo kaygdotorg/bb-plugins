@@ -162,3 +162,13 @@ export function newKeysFile(options: { home?: string } = {}): (name: string, val
     } catch { /* never surface the value through an error */ }
   };
 }
+
+/** Reads one value from ~/.bb/secrets/honcho-new-keys.env on bb's machine; null when it isn't there. Never logged. */
+export function readNewKey(name: string, options: { home?: string } = {}): string | null {
+  try {
+    const text = readFileSync(join(options.home ?? homedir(), ".bb", "secrets", "honcho-new-keys.env"), "utf8");
+    const line = text.split("\n").find((l) => l.startsWith(`${name}=`));
+    const value = line?.slice(name.length + 1).trim();
+    return value ? value : null;
+  } catch { return null; }
+}

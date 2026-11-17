@@ -58,6 +58,14 @@ apiaddr() {
   [ "$h" = 0.0.0.0 ] && h=127.0.0.1
   printf '%s %s' "$h" "$p"
 }
+# A user bb set up (its comment), or one already running bb's quadlets.
+ours() {
+  getent passwd "$1" | cut -d: -f5 | grep -q 'managed by bb' && return 0
+  local h; h=$(getent passwd "$1" | cut -d: -f6)
+  [ -n "$h" ] && grep -qs 'io.bb.honcho=1' "$h"/.config/containers/systemd/*.container
+}
+# bb never runs its server in an account something else uses (hd02 runs its native server as honcho).
+notclash() { [ "$U" = "$ME" ] || ours "$U" || fail "The user $U already exists on the server and bb didn't set it up, so bb won't run its server there. Pick another name, like honcho-pod."; }
 installed() { [ -f "$QD/#{P}api.container" ] || fail "There's no Honcho podman server named $P for $U."; }
 backupname() { case "$1" in "$P"backup-*.dump|"$P"pre-upgrade-*.dump|"$P"pre-restore-*.dump|"$P"migrate-*.dump) ;; *) return 1;; esac; case "$1" in */*|*[!A-Za-z0-9._-]*) return 1;; esac; }
 `;
@@ -86,6 +94,7 @@ export const CHECK_SCRIPT = script(String.raw`
   [ "$MYUID" = 0 ] && root=true
   if id -u "$U" >/dev/null 2>&1; then
     exists=true
+    notclash
     [ "$(loginctl show-user "$U" -p Linger --value 2>/dev/null || true)" = yes ] && linger=true
     ctx
     [ -e "$QD/#{P}api.container" ] && fail "A Honcho server named $P already exists for $U."
@@ -200,6 +209,20 @@ export const HEALTH_SCRIPT = script(String.raw`
   [ "$api" = true ] || fail "The API didn't pass its health check in time.#{down:+ Not running:$down}"
   [ "$emb" = true ] || fail "The embedding model didn't start in time.#{down:+ Not running:$down}"
   printf '{"ok":true,"host":%s,"port":%s}\n' "$(jstr "$H")" "$PORT"
+`);
+
+/** $3 port, $4 seconds. Waits until something answers 200 on 127.0.0.1:<port>/health (the old API after an undo). */
+export const PORT_HEALTH_SCRIPT = script(String.raw`
+  PORT="$1"; T="$2"
+  case "$PORT" in ''|*[!0-9]*) fail "The port isn't valid.";; esac
+  case "$T" in ''|*[!0-9]*) fail "The wait isn't valid.";; esac
+  end=$(( $(date +%s) + T ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/health" 2>/dev/null || true)
+    if [ "$code" = 200 ]; then echo "The API answers on port $PORT."; printf '{"ok":true}\n'; return 0; fi
+    sleep 3
+  done
+  fail "Nothing answered on port $PORT in time."
 `);
 
 /** $3 workspace. Mints a 10-minute admin key inside the API container, uses it once, and forgets it. */
@@ -409,6 +432,7 @@ export const NATIVE_CHECK_SCRIPT = script(String.raw`
   if command -v ss >/dev/null 2>&1 && ss -Htln 2>/dev/null | awk '{ print $4 }' | grep -Eq ":$TMP\$"; then fail "Port $TMP is already in use on the server."; fi
   command -v podman >/dev/null 2>&1 || fail "Podman isn't installed on the server."
   if id -u "$U" >/dev/null 2>&1; then
+    notclash
     ctx
     if [ -e "$QD/#{P}api.container" ]; then fail "A Honcho podman server named $P already exists for $U."; fi
   elif [ "$MYUID" != 0 ]; then fail "The user $U doesn't exist, and creating it needs root on the server."; fi
@@ -424,7 +448,10 @@ export const NATIVE_CHECK_SCRIPT = script(String.raw`
   printf '{"ok":true,"embeddingsLocal":%s,"dropped":[%s]}\n' "$local_emb" "$names"
 `);
 
-/** $3 scope, $4 = stop|switch|restore, $5.. units. Records unit states before stop, puts them back on restore. */
+/**
+ * $3 scope, $4 = stop|switch|restore, $5.. units. Records unit states before stop, puts them back on
+ * restore. Without units, switch takes them from the record (undoing a move's undo).
+ */
 export const NATIVE_UNITS_SCRIPT = script(String.raw`
   S="$1"; act="$2"; shift 2
   ${NATIVE}
@@ -442,6 +469,7 @@ export const NATIVE_UNITS_SCRIPT = script(String.raw`
       for u in "$@"; do case "$u" in *.service) sysc stop "$u"; echo "Stopped $u.";; esac; done ;;
     switch)
       [ -f "$state" ] || fail "bb has no record of the old services' state."
+      if [ "$#" -eq 0 ]; then set -- $(awk '{ print $1 }' "$state" | grep -E '^[A-Za-z0-9@._-]+[.](service|timer)$' || true); fi
       for u in "$@"; do sysc disable --now "$u" >/dev/null 2>&1 || sysc disable "$u" >/dev/null 2>&1 || true; echo "Turned off $u (still installed)."; done ;;
     restore)
       [ -f "$state" ] || fail "bb has no record of the old services' state."

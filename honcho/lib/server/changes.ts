@@ -50,6 +50,8 @@ interface Entry {
   handler: ChangeHandler<any>;
   target: string;
   profile: ServerProfile;
+  /** Planned for a server named in the request (a new server), not the `serverSsh` one. */
+  pinned: boolean;
   run: ChangeRun | null;
   controller: AbortController | null;
   done: Promise<void> | null;
@@ -178,12 +180,15 @@ export function createChangeEngine(options: ChangeEngineOptions) {
   }
 
   return {
-    /** Builds and stores a plan. The handler's parse and plan errors come back as refusals. */
-    async plan(kind: ChangePlan["kind"], input: unknown): Promise<ChangePlan> {
+    /**
+     * Builds and stores a plan. The handler's parse and plan errors come back as refusals. `at` names
+     * the server and its profile directly (setting up a new server), instead of the managed one.
+     */
+    async plan(kind: ChangePlan["kind"], input: unknown, at?: { target: string; profile: ServerProfile }): Promise<ChangePlan> {
       prune();
       const candidates = options.handlers.filter(h => h.kind === kind);
       if (!candidates.length) throw new ChangeRefused("The plugin can't make that change yet.");
-      const { target, profile } = await options.current();
+      const { target, profile } = at ?? await options.current();
       let first: string | null = null;
       for (const handler of candidates) {
         let parsed: unknown;
@@ -194,7 +199,7 @@ export function createChangeEngine(options: ChangeEngineOptions) {
         catch (error) { first ??= message(error); continue; }
         const t = now();
         const plan: ChangePlan = { ...base, kind, id: randomUUID(), createdAt: new Date(t).toISOString(), expiresAt: new Date(t + ttl).toISOString() };
-        plans.set(plan.id, { plan, input: parsed, handler, target, profile, run: null, controller: null, done: null });
+        plans.set(plan.id, { plan, input: parsed, handler, target, profile, pinned: at !== undefined, run: null, controller: null, done: null });
         return plan;
       }
       throw new ChangeRefused(first ?? "That change doesn't apply to this server.");
@@ -208,7 +213,7 @@ export function createChangeEngine(options: ChangeEngineOptions) {
       if (entry.plan.confirmText !== null && (typed ?? "").trim() !== entry.plan.confirmText) {
         throw new ChangeRefused(`Type ${entry.plan.confirmText} exactly to go ahead.`);
       }
-      const { target } = await options.current().catch(() => ({ target: entry.target }));
+      const { target } = entry.pinned ? entry : await options.current().catch(() => ({ target: entry.target }));
       if (target !== entry.target) throw new ChangeRefused("The server login changed since this plan was made. Make a new one.");
       for (const other of plans.values()) {
         if (other !== entry && other.target === entry.target && other.run?.status === "running") {

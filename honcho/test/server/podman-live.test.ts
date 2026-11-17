@@ -102,7 +102,7 @@ const state: { key?: string; backup?: string } = {};
 it.skipIf(!LIVE)("bootstraps a podman server, mints a working admin key and keeps it out of the log", async () => {
   const logs: string[] = []; const secrets: Record<string, string> = {};
   await change(bootstrapHandler, { user: USER, prefix: PREFIX, apiPort: PORT, workspace: WS, images: { honcho: OLD_IMAGE } }, profile({}), logs, secrets);
-  state.key = secrets.adminKey;
+  state.key = secrets["new-server-admin-key"];
   expect(typeof state.key === "string" && state.key.length > 20).toBe(true);
   expect(logs.some(l => l.includes(state.key!))).toBe(false);
   expect(await health(PORT)).toBe(200);

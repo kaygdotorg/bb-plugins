@@ -143,3 +143,102 @@ describe("server problems on Home", () => {
     expect(deriveProblems(snap(low), 0)[0]!.fix).toEqual({ kind: "settings", label: "Open server settings", section: "server" });
   });
 });
+
+describe("setting up and moving servers", () => {
+  const none = (): ServerView => ({ target: "", profile: null, problems: [], error: null, running: null });
+  const bootstrapPlan = plan({
+    id: "plan_new", kind: "bootstrap", title: "Set up a Honcho server on root@box",
+    steps: [{ id: "check", title: "Check podman, systemd and lingering" }, { id: "key", title: "Make an admin key for bb" }],
+    backup: "Nothing needs saving: nothing is installed yet.", rollback: "If a step fails, bb removes what it made.",
+    facts: { target: "root@box", hostname: "box", user: "honcho", prefix: "honcho-", bindAddress: "10.0.0.5", apiPort: 18001, workspace: "hermes" },
+  });
+
+  it("sets up a new server on a named machine, then asks before switching to it", async () => {
+    let current = run({ planId: "plan_new", steps: [{ stepId: "check", status: "running", output: "" }, { stepId: "key", status: "pending", output: "" }] });
+    const slot = await mount({
+      "server.get": () => none(),
+      "server.plan": () => bootstrapPlan,
+      "server.confirm": () => current,
+      "server.run": () => current,
+      "server.useNew": () => ({ ok: true, baseUrl: "http://10.0.0.5:18001", workspace: "hermes", target: "root@box" }),
+    });
+    fireEvent.click(await slot.findByText("Set up a new server"));
+    fireEvent.click(slot.getByLabelText("Another machine"));
+    fireEvent.change(slot.getByLabelText(/Login \(SSH\)/), { target: { value: "root@box" } });
+    fireEvent.change(slot.getByLabelText("Listen address"), { target: { value: "10.0.0.5" } });
+    fireEvent.change(slot.getByLabelText("Port"), { target: { value: "18001" } });
+    fireEvent.click(slot.getByText("Show the plan"));
+    await waitFor(() => expect(calls(slot, "server.plan")[0]!.input).toEqual({ kind: "bootstrap", input: { bindAddress: "10.0.0.5", apiPort: 18001 }, target: "root@box" }));
+    const dialog = await slot.findByRole("dialog", { name: "Set up a Honcho server on root@box" });
+    fireEvent.click(within(dialog).getByText("Start"));
+    expect(await within(dialog).findByText("Working…")).toBeTruthy();
+    expect(within(dialog).queryByText("Use the new server")).toBeNull();
+    current = run({ planId: "plan_new", status: "done", endedAt: "2026-11-16T10:20:00.000Z", steps: [{ stepId: "check", status: "done", output: "" }, { stepId: "key", status: "done", output: "Made an admin key and handed it to bb." }] });
+    await slot.emitRealtime("changed", { what: "server" });
+    expect(await within(dialog).findByText(/The new server is ready at/)).toBeTruthy();
+    expect(within(dialog).getByText(/saves new memories in the workspace hermes on the new server, which starts empty/)).toBeTruthy();
+    expect(calls(slot, "server.useNew")).toEqual([]);
+    fireEvent.click(within(dialog).getByText("Use the new server"));
+    await waitFor(() => expect(calls(slot, "server.useNew")[0]!.input).toEqual({ planId: "plan_new" }));
+    expect(await within(dialog).findByText(/bb now uses the new server at/)).toBeTruthy();
+  });
+
+  it("can decline the switch", async () => {
+    const done = run({ planId: "plan_new", status: "done", endedAt: "2026-11-16T10:20:00.000Z", steps: [] });
+    const slot = await mount({ "server.get": () => none(), "server.plan": () => bootstrapPlan, "server.confirm": () => done, "server.run": () => done });
+    fireEvent.click(await slot.findByText("Set up a new server"));
+    fireEvent.click(slot.getByText("Show the plan"));
+    await waitFor(() => expect(calls(slot, "server.plan")[0]!.input).toEqual({ kind: "bootstrap", input: { bindAddress: "127.0.0.1", apiPort: 8000 }, target: "local" }));
+    fireEvent.click(await slot.findByText("Start"));
+    fireEvent.click(await slot.findByText("Not now"));
+    expect(slot.getByText(/bb keeps using your current server/)).toBeTruthy();
+    expect(calls(slot, "server.useNew")).toEqual([]);
+  });
+
+  it("offers the move to the standard layout on a systemd server, as a plan with typed confirmation", async () => {
+    const slot = await mount({ "server.get": () => view(), "server.plan": () => plan({ kind: "migrate", title: "Move srv1 to podman", confirmText: "srv1" }) });
+    expect(await slot.findByText(/The old services stay installed but turned off, and the old database isn't changed/)).toBeTruthy();
+    fireEvent.click(slot.getByText("Move to the standard layout"));
+    await waitFor(() => expect(calls(slot, "server.plan")[0]!.input).toEqual({ kind: "migrate", input: {} }));
+    const dialog = await slot.findByRole("dialog", { name: "Move srv1 to podman" });
+    expect(within(dialog).getByLabelText(/to go ahead/)).toBeTruthy();
+    expect(slot.queryByText("Undo the move")).toBeNull();
+  });
+
+  it("offers to undo a move on a podman server that kept the old services", async () => {
+    const profile = { ...nativeProfile(), layout: "podman" as const, podman: { user: "honcho-pod", prefix: "honcho-", nativeKept: true } };
+    const slot = await mount({ "server.get": () => ({ target: "root@srv1", profile, problems: [], error: null, running: null }), "server.plan": () => plan({ kind: "migrate-rollback", title: "Undo the move of srv1", confirmText: "srv1" }) });
+    fireEvent.click(await slot.findByText("Undo the move"));
+    await waitFor(() => expect(calls(slot, "server.plan")[0]!.input).toEqual({ kind: "migrate-rollback", input: {} }));
+    expect(slot.queryByText("Move to the standard layout")).toBeNull();
+  });
+
+  it("lists backups when opened, with Restore where the server supports it", async () => {
+    const slot = await mount({
+      "server.get": () => ({ ...view(), profile: { ...nativeProfile(), layout: "podman" as const, podman: { user: "honcho", prefix: "honcho-", nativeKept: false } }, problems: [] }),
+      "server.backups": () => ({ layout: "podman", dir: "~honcho/.local/share/honcho/backups", canRestore: true, backups: [{ name: "honcho-backup-20261116T000000Z.dump", bytes: 3 * 1024 ** 2, at: "2026-11-16T00:00:00.000Z" }] }),
+      "server.plan": () => plan({ kind: "restore", title: "Restore the database from honcho-backup-20261116T000000Z.dump", confirmText: "honcho-backup-20261116T000000Z.dump" }),
+    });
+    const details = (await slot.findByText("Backups")).closest("details")!;
+    expect(calls(slot, "server.backups")).toEqual([]);
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(await slot.findByText("honcho-backup-20261116T000000Z.dump")).toBeTruthy();
+    expect(slot.getByText(/3.0 MB/)).toBeTruthy();
+    fireEvent.click(slot.getByText("Restore"));
+    await waitFor(() => expect(calls(slot, "server.plan")[0]!.input).toEqual({ kind: "restore", input: { backup: "honcho-backup-20261116T000000Z.dump" } }));
+  });
+
+  it("lists a systemd server's backups without Restore", async () => {
+    const slot = await mount({
+      "server.get": () => view(),
+      "server.backups": () => ({ layout: "native-systemd", dir: "/var/backups/honcho", canRestore: false, backups: [{ name: "20261116T000000Z.dump", bytes: 2048, at: "2026-11-16T00:00:00.000Z" }] }),
+    });
+    const details = (await slot.findByText("Backups")).closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(await slot.findByText("20261116T000000Z.dump")).toBeTruthy();
+    expect(slot.queryByText("Restore")).toBeNull();
+    expect(slot.getByText(/bb can't restore this kind of server by itself yet/)).toBeTruthy();
+  });
+});

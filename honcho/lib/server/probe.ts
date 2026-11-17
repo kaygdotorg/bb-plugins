@@ -1,7 +1,7 @@
 // The read-only probe (Q65): runs PROBE_SCRIPT on the server and turns its output into a ServerProfile.
 import { lastJson, SAFE_ARG, ServerScriptError, type RunResult, type Runner } from "./ssh.js";
 import { PROBE_SCRIPT } from "./scripts/probe.js";
-import type { ServerLayout, ServerProfile, ServerQueue, ServiceState } from "./types.js";
+import type { PodmanOwner, ServerAccount, ServerLayout, ServerProfile, ServerQueue, ServiceState } from "./types.js";
 
 export const PROBE_TIMEOUT_MS = 45_000;
 
@@ -116,6 +116,17 @@ export function parseProbe(target: string, result: RunResult, now = new Date()):
     healthCheck = { ok: health.ok === true, checkedAt: at, warnings };
   }
 
+  const accounts: ServerAccount[] = tagged("account").flatMap(line => {
+    const [name = "", exists = "", ours = ""] = line.split("|");
+    return /^[a-z_][a-z0-9_-]{0,31}$/.test(name) ? [{ name, exists: exists === "1", ours: ours === "1" }] : [];
+  });
+  let podman: PodmanOwner | null = null;
+  const owner = tagged("podman-owner")[0];
+  if (layout === "podman" && owner) {
+    const [user = "", prefix = ""] = owner.split("|");
+    podman = { user: user || scalars.user, prefix: /^[a-z][a-z0-9-]{0,30}-$/.test(prefix) ? prefix : "honcho-", nativeKept: tagged("native-kept").length > 0 };
+  }
+
   const timer = units.get("honcho-update.timer");
   const updater = layout === "native-systemd" && scalars.updater
     ? { command: `${scalars.updater} --run`, enabled: enabled(timer?.file) === true && scalars.updaterConfig !== "false" }
@@ -138,6 +149,8 @@ export function parseProbe(target: string, result: RunResult, now = new Date()):
     apiHealthy: scalars.apiHttp ? scalars.apiHttp === "200" : null,
     queue,
     healthCheck,
+    podman,
+    accounts,
     probedAt: now.toISOString(),
   };
 }

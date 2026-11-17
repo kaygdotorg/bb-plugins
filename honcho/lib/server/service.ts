@@ -4,10 +4,14 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { redact } from "../redact.js";
 import { ChangeRefused, createChangeEngine, type StoredRun } from "./changes.js";
 import { serverLogs } from "./logs.js";
+import { newServerFacts, type NewServerFacts } from "./adopt.js";
+import { NATIVE_BACKUP_DIR } from "./ops-handlers.js";
+import { listPodmanBackups } from "./podman-changes.js";
+import { NATIVE_LIST_BACKUPS_SCRIPT } from "./scripts/ops.js";
 import { probeServer } from "./probe.js";
-import { validTarget, type Runner } from "./ssh.js";
+import { lastJson, validTarget, type Runner } from "./ssh.js";
 import { serverProblems, unreachableProblem } from "./status.js";
-import type { ChangeHandler, ChangePlan, ServerLogs, ServerView, ServiceState } from "./types.js";
+import type { ChangeHandler, ChangePlan, ServerBackups, ServerLogs, ServerView, ServiceState, UseNewResult } from "./types.js";
 export type { ServerView } from "./types.js";
 
 export const SERVER_CACHE_MS = 30_000;
@@ -26,6 +30,8 @@ export interface ServerServiceOptions {
   secret?(name: string): Promise<string | null>;
   /** Where a change hands a secret it produced (rotate-keys' new keys). */
   secretOutput?(name: string, value: string): void;
+  /** Switches bb to a server it just set up (lib/server/adopt.ts). */
+  adopt?(facts: NewServerFacts): Promise<UseNewResult>;
   cacheMs?: number;
   now?(): number;
 }
@@ -107,7 +113,50 @@ export function createServerService(bb: Bb, options: ServerServiceOptions) {
       await refreshRedaction();
       return serverLogs(options.runner, view.profile, role, lines, clean);
     },
-    plan: (kind: ChangePlan["kind"], input: unknown) => engine.plan(kind, input),
+    /**
+     * Builds a plan. `target` names another server for setting up a new one (bootstrap only): it is
+     * probed read-only first, and the plan is pinned to it.
+     */
+    async plan(kind: ChangePlan["kind"], input: unknown, target?: string) {
+      const named = target?.trim();
+      if (!named) return engine.plan(kind, input);
+      if (kind !== "bootstrap") throw new ChangeRefused("Only setting up a new server can name another machine.");
+      if (!validTarget(named)) throw new ChangeRefused("That login isn't valid: use user@host, a host name, or local.");
+      const view = await probe(named);
+      if (!view.profile) throw new ChangeRefused(view.error ?? `Can't reach ${named}.`);
+      return engine.plan(kind, input, { target: named, profile: view.profile });
+    },
+    /** The server's saved database dumps, newest first. Read-only. */
+    async backups(): Promise<ServerBackups> {
+      const view = await get();
+      const p = view.profile;
+      if (!p) throw new ChangeRefused(view.error ?? "Set the server login in Settings › Server first.");
+      if (p.layout === "podman") {
+        const user = p.podman?.user ?? "honcho";
+        return { layout: p.layout, dir: `~${user}/.local/share/honcho/backups`, backups: await listPodmanBackups(options.runner, view.target, {}, p), canRestore: true };
+      }
+      if (p.layout === "native-systemd") {
+        const out = lastJson<{ ok: boolean; backups?: Array<{ name: string; bytes: number; at: number }> }>(await options.runner(view.target, NATIVE_LIST_BACKUPS_SCRIPT, { args: [NATIVE_BACKUP_DIR], timeoutMs: 30_000 }));
+        const backups = (out.backups ?? []).map(b => ({ name: b.name, bytes: b.bytes, at: new Date(b.at * 1000).toISOString() }));
+        return { layout: p.layout, dir: NATIVE_BACKUP_DIR, backups, canRestore: false };
+      }
+      return { layout: p.layout, dir: null, backups: [], canRestore: false };
+    },
+    /** After a set-up finished: point bb at the new server and install its key (never through the page). */
+    async useNew(planId: string): Promise<UseNewResult> {
+      if (!options.adopt) throw new ChangeRefused("bb can't switch to a new server here.");
+      const row = (await engine.history()).find(r => r.plan.id === planId);
+      if (!row || row.plan.kind !== "bootstrap") throw new ChangeRefused("There's no new server with that id.");
+      if (row.run.status !== "done") throw new ChangeRefused("That set-up didn't finish, so there's no server to switch to.");
+      const facts = newServerFacts(row.plan.facts);
+      if (!facts) throw new ChangeRefused("bb doesn't know where that server listens.");
+      let result: UseNewResult;
+      try { result = await options.adopt(facts); }
+      catch (error) { throw new ChangeRefused(error instanceof Error ? error.message : "bb couldn't switch to the new server."); }
+      cache = null;
+      publish();
+      return result;
+    },
     async confirm(planId: string, typed?: string) { await refreshRedaction(); return engine.confirm(planId, typed); },
     run: (planId: string) => engine.run(planId),
     cancel: async (planId: string) => { const result = await engine.cancel(planId); publish(); return result; },

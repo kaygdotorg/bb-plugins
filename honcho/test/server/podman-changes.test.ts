@@ -62,7 +62,7 @@ async function runAll<I>(handler: ChangeHandler<I>, raw: unknown, ctx: ChangeCon
 
 describe("podman handlers", () => {
   it("exports one handler per kind, each with plain-words backup and rollback text", () => {
-    expect(podmanHandlers.map(h => h.kind)).toEqual(["bootstrap", "upgrade", "backup", "restore", "migrate"]);
+    expect(podmanHandlers.map(h => h.kind)).toEqual(["bootstrap", "upgrade", "backup", "restore", "migrate", "migrate-rollback"]);
     const plans = [
       bootstrapHandler.plan(bootstrapHandler.parse({}), profile()),
       upgradePodmanHandler.plan(upgradePodmanHandler.parse({ honcho: "v3.6.1" }), profile({ layout: "podman" })),
@@ -111,7 +111,7 @@ describe("podman handlers", () => {
       expect(fake.calls[4]!.args.slice(2).sort()).toEqual(Object.values(PODMAN_IMAGES).sort());
       expect(fake.calls[5]!.args.slice(2)).toEqual(["start", "db", "cache", "embeddings", "api", "deriver"]);
       expect(fake.calls[7]!.args.slice(2)).toEqual(["r6test"]);
-      expect(secrets).toEqual([["adminKey", FAKE_KEY]]);
+      expect(secrets).toEqual([["new-server-admin-key", FAKE_KEY]]);
       expect(logs.join("\n")).not.toContain(FAKE_KEY);
       expect(logs).toContain("Made an admin key and handed it to bb.");
       expect(logs).toContain("progress line");
@@ -219,7 +219,7 @@ describe("podman handlers", () => {
 
     it("restores behind typed confirmation of the backup name, after a safety dump", async () => {
       expect(() => restorePodmanHandler.parse({ backup: "../etc/passwd" })).toThrow();
-      expect(() => restorePodmanHandler.parse({ backup: "other-backup-1.dump" })).toThrow(/another server/);
+      expect(() => restorePodmanHandler.plan(restorePodmanHandler.parse({ backup: "other-backup-1.dump" }), profile({ layout: "podman" }))).toThrow(/another server/);
       const fake = fakeRunner();
       const { ctx } = context(fake.runner, profile({ layout: "podman" }));
       const name = "honcho-backup-20261116T000000Z.dump";
