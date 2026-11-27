@@ -1,3 +1,5 @@
+import { __resetStatusStore } from "../../ui/use-status";
+import { __setFocused } from "../../ui/data";
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
@@ -5,7 +7,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { MemoryInjection } from "../../lib/contract";
 import { firstReplyOf, ownersOf } from "../../ui/from-honcho";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 
 const T0 = 1_700_000_000_000;
 const msg = (id: string, createdAt: number, role: "user" | "assistant" = "user", turnId: string | null = "u1") =>
@@ -166,7 +168,27 @@ describe("from honcho chip", () => {
     const slot = await mount(many, [turn(T0 + 24 * 2000 + 200)]);
     await slot.findByText(/Recalled|Used memory/);
     expect(slot.inspection.rpcCalls.filter((c) => c.method === "recall.injections")).toHaveLength(1);
+    // Another chat's activity, or a kind that can't add memory here, fetches nothing.
     await slot.behavior.emitRealtime("activity", {});
+    await slot.behavior.emitRealtime("activity", { kind: "upload", threadId: "other" });
+    await slot.behavior.emitRealtime("activity", { kind: "tool", threadId: "t1" });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(slot.inspection.rpcCalls.filter((c) => c.method === "recall.injections")).toHaveLength(1);
+    // This chat's turn recalled memory: one fetch.
+    await slot.behavior.emitRealtime("activity", { kind: "recall", threadId: "t1" });
+    await waitFor(() => expect(slot.inspection.rpcCalls.filter((c) => c.method === "recall.injections")).toHaveLength(2));
+  });
+
+  it("waits while the window is away and fetches once on coming back", async () => {
+    const slot = await mount([msg("u1", T0, "user", "t1"), msg("r1", T0 + 500, "assistant", "t1")], [turn(T0 + 200)]);
+    await slot.findByText(/Recalled|Used memory/);
+    __setFocused(false);
+    try {
+      await slot.behavior.emitRealtime("activity", { kind: "recall", threadId: "t1" });
+      await slot.behavior.emitRealtime("activity", { kind: "upload", threadId: "t1" });
+      await new Promise((r) => setTimeout(r, 60));
+      expect(slot.inspection.rpcCalls.filter((c) => c.method === "recall.injections")).toHaveLength(1);
+    } finally { __setFocused(true); }
     await waitFor(() => expect(slot.inspection.rpcCalls.filter((c) => c.method === "recall.injections")).toHaveLength(2));
   });
 });

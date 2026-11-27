@@ -11,7 +11,10 @@ export const MEMORY_PATH = "memory";
 function useThreadMemory(threadId: string) {
   const rpc = useMemoryRpc();
   const nav = useBbNavigate();
-  const remote = useRemote("thread.status", { threadId }, { pollMs: 15_000 });
+  const remote = useRemote("thread.status", { threadId }, {
+    // The server pushes this thread's status whenever it changes, so the row never polls.
+    push: { channel: "thread", pick: (p) => ((p as { threadId?: string } | null)?.threadId === threadId ? p : undefined) },
+  });
   const now = useNow();
   const status = remote.data;
   const groupPaused = status?.pausedBy === "group";
@@ -107,7 +110,7 @@ function Group({ title, items }: { title: string; items: ConclusionView[] }) {
 
 export function ThreadMemorySection({ threadId }: ExperimentalThreadContextCardProps) {
   const nav = useBbNavigate();
-  const ctx = useRemote("thread.context", { threadId }, { pollMs: 60_000 });
+  const ctx = useRemote("thread.context", { threadId }, { onActivity: (a) => a.threadId === threadId && a.kind === "upload" });
   const open = (
     <button type="button" onClick={() => nav.toPluginPanel(MEMORY_PATH)} className="text-2xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">open memory</button>
   );

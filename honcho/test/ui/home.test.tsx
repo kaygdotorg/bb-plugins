@@ -1,3 +1,5 @@
+import { __resetStatusStore } from "../../ui/use-status";
+import { __setFocused } from "../../ui/data";
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
@@ -7,7 +9,7 @@ import { badgeFor, checklistVisible, deriveProblems, deriveStatus, setupSteps, t
 import { resolveRoute } from "../../ui/page";
 import { learningLine } from "../../ui/learning";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 
 const NOW = 10_000_000;
 const healthy = { oldestPendingAt: null, queued: 0, authFailing: false, tripwire: null };
@@ -186,11 +188,32 @@ describe("title bar and badge share one status poll", () => {
     await waitFor(() => expect(calls(slot, "connection.test")).toHaveLength(1));
     expect(calls(slot, "health")).toHaveLength(1);
     expect(calls(slot, "learning.get")).toHaveLength(1);
-    await slot.emitRealtime("activity", {});
-    await waitFor(() => expect(calls(slot, "health")).toHaveLength(2));
+    // Activity no longer refetches health: the server pushes it.
+    await slot.emitRealtime("activity", { kind: "upload", threadId: "t1" });
     await new Promise((r) => setTimeout(r, 20));
-    expect(calls(slot, "health")).toHaveLength(2);
+    expect(calls(slot, "health")).toHaveLength(1);
     expect(calls(slot, "connection.test")).toHaveLength(1);
+    // learning was read moments ago, so an upload does not read it again before its 2-minute schedule.
+    expect(calls(slot, "learning.get")).toHaveLength(1);
+    await slot.emitRealtime("health", { ...healthy, authFailing: false });
+    await waitFor(() => expect(badge).toBeNull());
+    expect(calls(slot, "health")).toHaveLength(1);
+  });
+
+  it("reads nothing while the window is away, then catches up once", async () => {
+    const a = await app();
+    const panel = a.navPanels[0]!;
+    const Header = panel.headerContent!;
+    const slot = renderSlot({ component: () => <Header subPath="" /> }, {}, { rpc: base as never });
+    await waitFor(() => expect(calls(slot, "connection.test")).toHaveLength(1));
+    __setFocused(false);
+    try {
+      await slot.emitRealtime("changed", { what: "settings" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(calls(slot, "connection.test")).toHaveLength(1);
+    } finally { __setFocused(true); }
+    await waitFor(() => expect(calls(slot, "connection.test")).toHaveLength(2));
+    expect(calls(slot, "health")).toHaveLength(2);
   });
 
   it("never throws and stays quiet when the status can't be read", async () => {

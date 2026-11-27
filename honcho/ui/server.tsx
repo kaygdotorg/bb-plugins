@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import type { ChangePlan, ChangeRun, ServerLogs, ServerProblem, ServiceState, StepLog } from "../lib/server/types";
 import { roleWords } from "../lib/server/status";
-import { useAction, useMemoryRpc, useRemote } from "./data";
+import { activeInterval, useAction, useMemoryRpc, useRemote } from "./data";
 import { Badge, Button, Card, cx, inputClass, type Tone } from "./primitives";
 import { RotateKeys } from "./rotate-keys";
 import { ServerModels } from "./server-models";
@@ -77,8 +77,8 @@ export function PlanDialog({ plan, onClose, after }: { plan: ChangePlan; onClose
   const running = run?.status === "running";
   useEffect(() => {
     if (!running) return;
-    const timer = window.setInterval(() => void refresh(), 1_000);
-    return () => window.clearInterval(timer);
+    // The engine pushes "changed" {what: "server"} as steps log; this is the fallback, only while active.
+    return activeInterval(() => void refresh(), 5_000);
   }, [running, refresh]);
   useRealtime("changed", (payload) => { if (running && (payload as { what?: string } | null)?.what === "server") void refresh(); });
 
@@ -196,7 +196,7 @@ function ProblemRow({ problem, onFix, busy }: { problem: ServerProblem; onFix(ac
 /** The server bb looks after: shown under the server settings once a server login is set. */
 export function YourServer() {
   const rpc = useMemoryRpc();
-  const remote = useRemote("server.get", {}, { pollMs: 60_000 });
+  const remote = useRemote("server.get", {});
   const plans = useServerPlan(() => void remote.refetch());
   const probe = useAction();
   const [logsFor, setLogsFor] = useState<ServiceState["role"] | null>(null);

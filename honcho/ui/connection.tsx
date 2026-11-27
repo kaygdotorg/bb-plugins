@@ -117,7 +117,7 @@ export function ImportPastChats() {
   const rpc = useMemoryRpc();
   const { busy, error, run } = useAction();
   const [plan, setPlan] = useState<RpcMethods["backfill.dryRun"][1] | null>(null);
-  const progress = useRemote("backfill.progress", {}, { pollMs: 3000 });
+  const progress = useRemote("backfill.progress", {}, { pollMs: 3000, fast: true, onActivity: () => true });
   const p = progress.data;
   return (
     <Section title="Import past chats" hint="Save chats from before memory was turned on.">

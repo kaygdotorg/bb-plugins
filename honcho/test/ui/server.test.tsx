@@ -1,3 +1,4 @@
+import { __resetStatusStore } from "../../ui/use-status";
 // @vitest-environment jsdom
 // "Your server" (Q63-Q67): services, problems with one fix each, logs, and the plan → confirm → live log flow.
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,7 +11,7 @@ import { PlanDialog, RunLog, YourServer } from "../../ui/server";
 import { badgeFor, deriveProblems, deriveStatus, type Snapshot } from "../../ui/status";
 import { nativeProfile } from "../server/fakes";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 
 const view = (patch: Partial<ServerView> = {}): ServerView => {
   const profile = nativeProfile();

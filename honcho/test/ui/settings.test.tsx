@@ -1,3 +1,4 @@
+import { __resetStatusStore } from "../../ui/use-status";
 // @vitest-environment jsdom
 // Memory › Settings (Q56): the sections moved here from the old privacy, assistants, connection
 // and keys tabs, plus the settings rows with their source chips and resets.
@@ -8,7 +9,7 @@ import { experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
 import type { HarnessState, SettingView } from "../../lib/contract";
 import { SettingsTab, sectionFromSubPath } from "../../ui/settings";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 
 const harness = (patch: Partial<HarnessState> = {}): HarnessState => ({
   machineId: "dev", claude: { hookInstalled: false, handedOver: false, pluginVersion: null }, codex: { hookInstalled: false, handedOver: false, trusted: null }, backups: [], ...patch,

@@ -1,9 +1,10 @@
+import { __resetStatusStore } from "../../ui/use-status";
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 async function page(subPath: string, rpc: Record<string, (input: any) => unknown>) {
   const app = await loadPluginApp(() => import("../../app"));
   return renderSlot(app.navPanels[0]!, { subPath }, { rpc: rpc as never });

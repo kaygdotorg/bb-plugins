@@ -31,6 +31,6 @@ export function LearningRow({ learning, onChanged }: { learning: Learning | null
 }
 
 export function ChatSummary({ threadId }: { threadId: string }) {
-  const s = useRemote("thread.summary", { threadId }, { pollMs: 60_000, live: false });
+  const s = useRemote("thread.summary", { threadId }, { live: false, onActivity: (a) => a.threadId === threadId && a.kind === "upload" });
   return <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">This chat so far</summary><p className="mt-2 whitespace-pre-wrap break-words">{s.data?.content ?? (s.error ? "The chat summary is unavailable." : s.loading ? "Loading summary…" : "No summary yet. It appears after Honcho processes this chat.")}</p></details>;
 }

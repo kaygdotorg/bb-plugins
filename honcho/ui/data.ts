@@ -14,19 +14,76 @@ export interface Remote<T> {
   refetch(): Promise<void>;
 }
 
-interface Options {
-  /** Slow safety net; realtime signals do the live updates. */
+export interface Options {
+  /** Slow safety net, only while the window is visible and focused; 0 (the default) never polls. Never below MIN_POLL_MS. */
   pollMs?: number;
   /** Skip fetching (a hidden tab, a missing id). */
   enabled?: boolean;
-  /** Refetch on the plugin's realtime signals (default). Off for a value only this page changes. */
+  /** Refetch on the plugin's "changed" signals (default). Off for a value only this page changes. */
   live?: boolean;
+  /** Which "activity" signals (uploads, recalls, failures) move this value. Default: none. */
+  onActivity?: (signal: ActivitySignal) => boolean;
+  /** A realtime channel that carries the value itself, so no request is needed: pick returns it, or undefined if it isn't ours. */
+  push?: { channel: string; pick(payload: unknown): unknown };
+  /** Allow a poll faster than MIN_POLL_MS: only for short, user-started waits (an import's progress). */
+  fast?: boolean;
 }
 
-/** One rpc read that follows the plugin's realtime signals, reconnects and a slow poll. */
+export interface ActivitySignal { id?: string; kind?: string; threadId?: string | null }
+
+/** Status reads are at least this far apart (backfill progress, a running change and key entry opt out with fast). */
+export const MIN_POLL_MS = 60_000;
+/** On coming back to the window, a value older than this is refetched once. */
+export const STALE_MS = 60_000;
+
+// Idle-quiet: every timer and every signal-driven refetch waits while the page is hidden or the
+// window is blurred. Coming back runs one refetch per stale value, not one per missed tick.
+let focused = true;
+let lastActive: boolean | null = null;
+const activeListeners = new Set<() => void>();
+/** The window is visible and focused. Outside a browser (tests without a document) it's always active. */
+export function isActive(): boolean {
+  if (typeof document === "undefined") return true;
+  return document.visibilityState !== "hidden" && focused;
+}
+let installed = false;
+function install() {
+  if (installed || typeof window === "undefined") return;
+  installed = true;
+  lastActive = isActive();
+  const check = () => {
+    const now = isActive();
+    if (now === lastActive) return;
+    lastActive = now;
+    if (now) for (const l of [...activeListeners]) { try { l(); } catch { /* one listener never breaks the rest */ } }
+  };
+  window.addEventListener("focus", () => { focused = true; check(); });
+  window.addEventListener("blur", () => { focused = false; check(); });
+  document.addEventListener("visibilitychange", check);
+}
+/** Runs cb each time the page becomes visible and focused again. */
+export function onActive(cb: () => void): () => void {
+  install();
+  activeListeners.add(cb);
+  return () => { activeListeners.delete(cb); };
+}
+/** For tests: reset the focus state. */
+export function __setFocused(value: boolean) { install(); focused = value; const now = isActive(); const was = lastActive; lastActive = now; if (now && !was) for (const l of [...activeListeners]) l(); }
+
+/** setInterval that only fires while the page is active. */
+export function activeInterval(fn: () => void, ms: number): () => void {
+  const timer = setInterval(() => { if (isActive()) fn(); }, ms);
+  return () => clearInterval(timer);
+}
+
+/** One rpc read that follows the plugin's realtime signals and reconnects; polls only if asked, and only while active. */
 export function useRemote<K extends keyof RpcMethods>(method: K, input: RpcMethods[K][0], options: Options = {}): Remote<RpcMethods[K][1]> {
   const rpc = useMemoryRpc();
-  const { pollMs = 30_000, enabled = true, live = true } = options;
+  const { pollMs = 0, enabled = true, live = true, onActivity, push } = options;
+  const fast = options.fast === true;
+  const every = pollMs > 0 ? (fast ? pollMs : Math.max(pollMs, MIN_POLL_MS)) : 0;
+  const fetchedAt = useRef(0);
+  const stale = useRef(false);
   const [data, setData] = useState<RpcMethods[K][1] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(enabled);
@@ -53,6 +110,8 @@ export function useRemote<K extends keyof RpcMethods>(method: K, input: RpcMetho
         try {
           const value = await (rpc.call as (m: string, i: unknown) => Promise<RpcMethods[K][1]>)(method, inputRef.current);
           if (!alive.current || mine !== seq.current) continue;
+          fetchedAt.current = Date.now();
+          stale.current = false;
           setData((old) => (old !== null && JSON.stringify(old) === JSON.stringify(value) ? old : value));
           setError(null);
         } catch (e) {
@@ -73,19 +132,32 @@ export function useRemote<K extends keyof RpcMethods>(method: K, input: RpcMetho
   useEffect(() => {
     setLoading(enabled);
     void refetch();
-    if (!enabled || pollMs <= 0) return;
-    const timer = window.setInterval(() => void refetch(), pollMs);
-    return () => window.clearInterval(timer);
-  }, [refetch, key, pollMs, enabled]);
+    if (!enabled || every <= 0) return;
+    return activeInterval(() => void refetch(), every);
+  }, [refetch, key, every, enabled]);
 
-  useRealtime("changed", () => { if (live) void refetch(); });
-  useRealtime("activity", () => { if (live) void refetch(); });
+  /** A signal while away only marks the value stale; coming back fetches it once. */
+  const signal = useCallback(() => { if (isActive()) void refetch(); else stale.current = true; }, [refetch]);
+  useEffect(() => onActive(() => {
+    if (stale.current || (every > 0 && Date.now() - fetchedAt.current >= STALE_MS)) void refetch();
+  }), [refetch, every]);
+  useRealtime("changed", () => { if (live) signal(); });
+  useRealtime("activity", (payload) => { if (onActivity?.((payload ?? {}) as ActivitySignal)) signal(); });
+  useRealtime(push?.channel ?? "__none", (payload) => {
+    if (!push) return;
+    const value = push.pick(payload);
+    if (value === undefined) return;
+    fetchedAt.current = Date.now();
+    setData((old) => (old !== null && JSON.stringify(old) === JSON.stringify(value) ? old : value as RpcMethods[K][1]));
+    setError(null);
+    setLoading(false);
+  });
   const connection = useRealtimeConnectionState();
   const seen = useRef(connection);
   useEffect(() => {
-    if (seen.current !== "connected" && connection === "connected") void refetch();
+    if (seen.current !== "connected" && connection === "connected") signal();
     seen.current = connection;
-  }, [connection, refetch]);
+  }, [connection, signal]);
 
   return { data, error, loading, refetch };
 }

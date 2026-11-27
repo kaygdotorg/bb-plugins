@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ExperimentalMessageMetadataProps } from "@get-bb/plugin-sdk/app";
 import { experimental_Icon as Icon, useBbNavigate, useRealtime } from "@get-bb/plugin-sdk/app";
 import type { MemoryInjection } from "../lib/contract";
-import { useMemoryRpc, type Rpc } from "./data";
+import { isActive, onActive, useMemoryRpc, type ActivitySignal, type Rpc } from "./data";
 import { GROUP_HINT } from "./format";
 import { ThreadLink } from "./links";
 import { FixMemory } from "./wrong";
@@ -12,7 +12,6 @@ const MEMORY_PATH = "memory";
 export const TURN_WINDOW_MS = 120_000;
 /** A session injection may be stamped a little after the message that triggered the rebuild. */
 export const SESSION_LEAD_MS = 5_000;
-const POLL_MS = 60_000;
 
 interface UserMessage { id: string; createdAt: number; turnId?: string | null }
 interface Known extends UserMessage { role: "user" | "assistant" }
@@ -48,7 +47,9 @@ export function ownersOf(injection: MemoryInjection, users: readonly UserMessage
 }
 
 // One store per thread, shared by every message row, so fifty messages make one request. An entry
-// lives while at least one row is mounted.
+// lives while at least one row is mounted. There is no timer: it loads when the rows first mount,
+// when a newer message appears, and when this thread's turn uploads or recalls memory. Signals that
+// land while the window is away load once on coming back.
 interface Entry {
   data: MemoryInjection[] | null;
   msgs: Map<string, Known>;
@@ -59,7 +60,10 @@ interface Entry {
   inflight: boolean;
   again: boolean;
   scheduled: boolean;
-  timer: number | null;
+  stopActive: (() => void) | null;
+  stale: boolean;
+  /** The newest message time the last load covered. */
+  loadedFor: number;
   closed: boolean;
 }
 const entries = new Map<string, Entry>();
@@ -73,6 +77,8 @@ async function load(e: Entry): Promise<void> {
   try {
     do {
       e.again = false;
+      e.stale = false;
+      e.loadedFor = Math.max(e.loadedFor, ...[...e.msgs.values()].map((m) => m.createdAt));
       try {
         const value = await (e.rpc.call as (m: string, i: unknown) => Promise<MemoryInjection[]>)("recall.injections", { threadId: e.threadId });
         if (e.closed) return;
@@ -85,6 +91,7 @@ async function load(e: Entry): Promise<void> {
 /** Coalesce the burst of signals every mounted row hears into one request. */
 function schedule(e: Entry) {
   if (e.scheduled || e.closed) return;
+  if (!isActive()) { e.stale = true; return; }
   e.scheduled = true;
   setTimeout(() => { e.scheduled = false; void load(e); }, 30);
 }
@@ -92,18 +99,18 @@ function schedule(e: Entry) {
 function acquire(threadId: string, onChange: () => void): () => void {
   let e = entries.get(threadId);
   if (!e) {
-    e = { data: null, msgs: new Map(), rev: 0, subs: new Set(), rpc: null, threadId, inflight: false, again: false, scheduled: false, timer: null, closed: false };
+    e = { data: null, msgs: new Map(), rev: 0, subs: new Set(), rpc: null, threadId, inflight: false, again: false, scheduled: false, stopActive: null, stale: false, loadedFor: 0, closed: false };
     entries.set(threadId, e);
   }
   e.subs.add(onChange);
   const entry = e;
-  if (entry.timer === null) entry.timer = window.setInterval(() => void load(entry), POLL_MS);
+  if (entry.stopActive === null) entry.stopActive = onActive(() => { if (entry.stale) schedule(entry); });
   queueMicrotask(() => { if (entry.data === null) schedule(entry); });
   return () => {
     entry.subs.delete(onChange);
     if (entry.subs.size > 0) return;
     entry.closed = true;
-    if (entry.timer !== null) window.clearInterval(entry.timer);
+    entry.stopActive?.();
     if (entries.get(threadId) === entry) entries.delete(threadId);
   };
 }
@@ -127,14 +134,19 @@ function useInjections(threadId: string, message: Known) {
       e.msgs.set(message.id, { id: message.id, createdAt: message.createdAt, turnId, role: message.role });
       bump(e);
     }
-    schedule(e);
+    // Only a message newer than the last load can have memory the store doesn't hold yet.
+    if (e.data === null || message.createdAt > e.loadedFor) schedule(e);
     return () => {
       if (e.closed) return;
       if (e.msgs.delete(message.id)) bump(e);
     };
   }, [threadId, message.id, message.createdAt, message.role, turnId, rpc]);
   useRealtime("changed", () => { const e = entries.get(threadId); if (e) schedule(e); });
-  useRealtime("activity", () => { const e = entries.get(threadId); if (e) schedule(e); });
+  useRealtime("activity", (payload) => {
+    const a = (payload ?? {}) as ActivitySignal;
+    if (a.threadId !== threadId || (a.kind !== "recall" && a.kind !== "upload")) return;
+    const e = entries.get(threadId); if (e) schedule(e);
+  });
   const e = entries.get(threadId);
   const all = new Map(e?.msgs);
   all.set(message.id, { id: message.id, createdAt: message.createdAt, turnId, role: message.role });

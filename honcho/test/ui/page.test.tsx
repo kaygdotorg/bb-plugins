@@ -1,3 +1,4 @@
+import { __resetStatusStore } from "../../ui/use-status";
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
@@ -5,7 +6,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
 import type { HarnessState } from "../../lib/contract";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 
 const harness = (patch: Partial<HarnessState> = {}): HarnessState => ({
   machineId: "dev", claude: { hookInstalled: false, handedOver: false, pluginVersion: null }, codex: { hookInstalled: false, handedOver: false, trusted: null }, backups: [], ...patch,
@@ -167,6 +168,7 @@ describe("plain words", () => {
 
 describe("badge", () => {
   async function badge(h: object) {
+    cleanup(); __resetStatusStore();
     const a = await loadPluginApp(() => import("../../app"));
     const hook = a.navPanels[0]!.experimental_useBadge!;
     let value: unknown = "unset";

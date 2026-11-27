@@ -43,7 +43,7 @@ export const RECENT_COUNT = 10;
 export function RecentActivity({ initiallyAll = false }: { initiallyAll?: boolean }) {
   const [all, setAll] = useState(initiallyAll);
   const [failuresOnly, setFailuresOnly] = useState(false);
-  const feed = useRemote("activity.list", { limit: 100, ...(failuresOnly ? { kinds: ["failure" as const] } : {}) });
+  const feed = useRemote("activity.list", { limit: 100, ...(failuresOnly ? { kinds: ["failure" as const] } : {}) }, { onActivity: () => true });
   const entries = feed.data === null ? null : all ? feed.data : feed.data.slice(0, RECENT_COUNT);
   const labels = useLabels((entries ?? []).flatMap((e) => (e.threadId ? [e.threadId] : [])));
   const hidden = feed.data && !all ? feed.data.length - RECENT_COUNT : 0;

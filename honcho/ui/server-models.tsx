@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ModelJobView, ModelsView } from "../lib/server/models";
 import { MODEL_PRESETS, presetChanges } from "../lib/server/model-presets";
-import { useAction, useMemoryRpc, useRemote } from "./data";
+import { activeInterval, onActive, useAction, useMemoryRpc, useRemote } from "./data";
 import { Badge, Button, Card, Loading, Offline, Section, cx, inputClass } from "./primitives";
 import { useServerPlan } from "./server";
 
@@ -113,8 +113,10 @@ export function ServerModels() {
       } catch { /* try again on the next tick */ }
     };
     void tick();
-    const timer = window.setInterval(() => void tick(), 4_000);
-    return () => { stop = true; window.clearInterval(timer); };
+    // Waiting for a key the user types in another chat: check while they're here, and on coming back.
+    const stopTimer = activeInterval(() => void tick(), 4_000);
+    const stopActive = onActive(() => void tick());
+    return () => { stop = true; stopTimer(); stopActive(); };
   }, [waitingFor, keyNames.join(",")]);
   useEffect(() => {
     if (!keyNames.length) return;

@@ -488,12 +488,63 @@ export function registerRpc(bb: BbPluginApi, services: Services): () => void {
   ])) as unknown as typeof handlers;
   bb.rpc.register(rpcContract, validated);
 
-  // Realtime: one signal per activity entry; the UI refetches over rpc. Signals are ephemeral,
-  // so the UI also polls slowly and refetches when the socket reconnects.
+  // Realtime: one signal per activity entry. Health and the affected thread's status travel in
+  // their own signals ("health", "thread") with the value itself, so open views never poll for
+  // them. Signals are ephemeral; the UI refetches when the socket reconnects or the window returns.
+  const push = createStatusPush(bb, capture);
   const unsubscribe = deps.activity.subscribe((entry) => {
     try { bb.realtime.publish("activity", { id: entry.id, kind: entry.kind as ActivityKind, threadId: entry.threadId ?? null }); }
     catch { /* a failed signal must never break the writer */ }
+    push.touch(entry.threadId ?? null);
   });
-  bb.onDispose(unsubscribe);
-  return unsubscribe;
+  const stop = () => { unsubscribe(); push.stop(); };
+  bb.onDispose(stop);
+  return stop;
+}
+
+/** Coalesces pushes: a burst of activity becomes one health and one status signal per thread. */
+export const PUSH_DEBOUNCE_MS = 1_000;
+/** Health and in-progress thread statuses also change without activity (an item going stale), so they're rechecked locally this often. Nothing is sent unless a value changed. */
+export const PUSH_RECHECK_MS = 60_000;
+
+export function createStatusPush(bb: BbPluginApi, capture: Pick<CaptureService, "health" | "threadStatus">, timers = { setTimeout, clearTimeout, setInterval, clearInterval }) {
+  const dirty = new Set<string>();
+  const sent = new Map<string, string>();
+  let lastHealth = "";
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const publish = (channel: string, value: unknown) => { try { bb.realtime.publish(channel, value as never); } catch { /* best effort */ } };
+  const flush = async () => {
+    timer = null;
+    const ids = [...dirty];
+    dirty.clear();
+    try {
+      const health = await capture.health();
+      const json = JSON.stringify(health);
+      if (json !== lastHealth) { lastHealth = json; publish("health", health); }
+    } catch { /* the next touch retries */ }
+    for (const id of ids) {
+      try {
+        const status = await capture.threadStatus(id);
+        const json = JSON.stringify(status);
+        if (sent.get(id) === json) continue;
+        sent.delete(id);
+        sent.set(id, json);
+        if (sent.size > 500) sent.delete(sent.keys().next().value!);
+        publish("thread", status);
+      } catch { /* the next touch retries */ }
+    }
+  };
+  const touch = (threadId: string | null) => {
+    if (threadId) dirty.add(threadId);
+    if (timer === null) timer = timers.setTimeout(() => void flush(), PUSH_DEBOUNCE_MS);
+  };
+  // Recheck health and every thread last seen mid-save, locally; publishes only changes.
+  const recheck = timers.setInterval(() => {
+    for (const [id, json] of sent) if (/"state":"(saving|offline)"/.test(json)) dirty.add(id);
+    touch(null);
+  }, PUSH_RECHECK_MS);
+  return {
+    touch,
+    stop() { if (timer !== null) timers.clearTimeout(timer); timers.clearInterval(recheck); timer = null; },
+  };
 }

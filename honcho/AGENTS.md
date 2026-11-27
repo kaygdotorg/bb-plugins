@@ -10,6 +10,14 @@
 
 Run all three in `honcho/` before a commit: `npx tsc --noEmit`, `npx vitest run`, `bb plugin build`. `test/package.test.ts` allows only the public SDK, zod, node built-ins and the declared test deps. `test/secret-scan.test.ts` scans the whole `honcho/` tree except `node_modules/` and `dist/`, so fixtures must be synthetic.
 
+## Idle-quiet UI
+
+An idle, visible, focused thread view makes about one request every two minutes. Keep it that way:
+- Health and each thread's status are pushed by the server (`createStatusPush` in `lib/rpc-server.ts`: "health" and "thread" signals carry the value, sent only when it changed). Don't poll them.
+- `useRemote` doesn't poll by default. A `pollMs` is clamped to at least 60 s (`fast` only for short waits the user started), and "activity" signals refetch only when `onActivity` says the signal matters.
+- Every timer and signal-driven refetch waits while the page is hidden or the window is blurred (`isActive`, `activeInterval`, `onActive` in `ui/data.ts`); coming back refetches each stale value once.
+- One status store for all slots (`ui/use-status.ts`): learning every 2 min, connection test and server every 5 min. `recall.injections` loads when rows mount, a newer message appears, or this thread uploads or recalls.
+
 ## Module map
 
 Entry points:

@@ -1,3 +1,4 @@
+import { __resetStatusStore } from "../../ui/use-status";
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
@@ -5,7 +6,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { ThreadMemoryStatus } from "../../lib/contract";
 import { statusLine } from "../../ui/format";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 
 const status = (patch: Partial<ThreadMemoryStatus>): ThreadMemoryStatus => ({ threadId: "t1", state: "saving", lastUploadAt: null, queued: 0, scope: "bb", pausedBy: null, ...patch });
 const props = { threadId: "t1", projectId: "p1", environment: null };

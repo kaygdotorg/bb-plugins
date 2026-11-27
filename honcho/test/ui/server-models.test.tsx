@@ -1,3 +1,4 @@
+import { __resetStatusStore } from "../../ui/use-status";
 // @vitest-environment jsdom
 // Settings › Server › Models (Q68) and Advanced › Rotate all keys (Q69).
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,7 +10,7 @@ import { RotateKeys } from "../../ui/rotate-keys";
 import { ServerModels } from "../../ui/server-models";
 import { profile } from "../server/model-fakes";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); __resetStatusStore(); });
 
 const view = () => modelsView(profile(), {
   ok: true,

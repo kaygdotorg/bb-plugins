@@ -51,7 +51,7 @@ function useFix(refresh: () => void) {
 export function HomeTab({ section }: { section?: string | null }) {
   const { status, snapshot, refresh } = useMemoryStatus();
   const harness = useRemote("harness.state", {});
-  const backfill = useRemote("backfill.progress", {});
+  const backfill = useRemote("backfill.progress", {}, { onActivity: (a) => a.kind === "upload" });
   const fix = useFix(() => refresh());
   const steps = setupSteps({ test: snapshot.test, harness: harness.data, backfill: backfill.data });
   return (
