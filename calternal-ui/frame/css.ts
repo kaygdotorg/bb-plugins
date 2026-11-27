@@ -20,6 +20,7 @@ import { TITLE_PILL_CSS } from "./title-pill";
 import { PILL_SETTINGS_CSS } from "./pills-settings";
 import { PHONE_MENU_CSS } from "./phone-menu";
 import { edgeFadeCSS } from "./edge-fade";
+import { CALM_CSS } from "./calm";
 import { BACKDROP, CARD, CARD_FALLBACK, CARD_PANEL, FLAT, GROUP, MAIN, PLAIN_MAIN, R, SHELL, SIDE_PANEL, SIDEBAR } from "./selectors";
 
 export const CSS = `
@@ -162,13 +163,13 @@ ${R} [data-sidebar="sidebar"] [data-testid="app-sidebar-body"] > [data-testid="a
 ${R} [data-sidebar="sidebar"] [data-testid="app-sidebar-body"] > [data-sidebar="content"] { flex: 0 0 auto; min-height: auto; overflow: visible; }
 ${R} [data-sidebar="sidebar"] [data-testid="app-sidebar-body"] > [data-sidebar="footer"] { position: sticky; bottom: 0; z-index: 3; margin-top: auto; }
 ${R} [data-sidebar="sidebar"] [data-sidebar-sticky-tier] { position: relative !important; top: auto !important; }
+${CALM_CSS}
 ${edgeFadeCSS({
   name: "sidebar",
   scroller: `${R} [data-sidebar="sidebar"] [data-testid="app-sidebar-body"]`,
   rows: `[data-cf-nav] > button, [data-sidebar="group-label"], .group\\/thread-row, [data-sidebar="content"] [data-sidebar="menu-button"]`,
   top: "var(--bb-app-chrome-row-height, 3.25rem)",
   bottom: "var(--cf-sb-footer-h, 3.75rem)",
-  mid: "1.5rem", // half a 48pt row
 })}
 
 /* Subthread branches, after sveltebits' "Branched Menu" (kayg, 2026-11-16: bb's one straight trunk ran on
@@ -220,7 +221,6 @@ ${edgeFadeCSS({
   scroller: `${R} [data-testid="root-compose-compact-scroll-viewport"]`,
   rows: `[data-root-compose-mobile-recents] li, [data-root-compose-mobile-recents] h2`,
   bottom: "var(--cf-compose-band, 12rem)", // bb's composer band (~190pt on phones)
-  mid: "1.875rem", // half a 60pt row
 })}
 
 /* Closed sheets are hidden once bb's slide-out ends. bb parks a closed sheet one sheet-height below its open

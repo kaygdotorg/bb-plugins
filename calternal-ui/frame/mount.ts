@@ -25,6 +25,7 @@ import { mountMarks } from "./marks";
 import { mountMsgTimes } from "./msg-times";
 import { mountKeyboardFollow } from "./keyboard-follow";
 import { mountPillContrast } from "./pill-contrast";
+import { mountCalm } from "./calm";
 
 export function mountFrame(): () => void {
   const style = document.createElement("style");
@@ -61,6 +62,7 @@ export function mountFrame(): () => void {
   const unmountPerfProbe = mountPerfProbe(); // opt-in: ?cf-perf
   const unmountNoZoom = mountNoZoom();
   const unmountKeepKeyboard = mountKeepKeyboard(); // after phone-menu: it wraps that module's focus guard
+  const unmountCalm = mountCalm(); // pauses animations while bb is hidden or unfocused
 
   return () => {
     uninstallClock();
@@ -76,6 +78,7 @@ export function mountFrame(): () => void {
     unmountPillContrast();
     unmountPerfProbe();
     unmountNoZoom();
+    unmountCalm();
     unmountComposer();
     unmountTitlePill();
     unmountTouch();

@@ -5,12 +5,20 @@
  * heights of the bars over the top and bottom edges.
  *
  * Why per row, not a mask: the bars live INSIDE the scroller (bb's DOM; moving them out would mean moving
- * bb's nodes), and a mask on the scroller would fade the bars themselves too. Instead each row runs a CSS
- * scroll-driven animation on its own view timeline, with the scrollport inset by the bars: a row fades from
- * 1 to 0 as it crosses under the header (its "exit") or the footer (its "entry"). Two registered numbers
- * (one per edge) multiply into its opacity; no JS. Where scroll-driven animations aren't supported (Safari < 26), rows
- * simply don't fade (the bars stay readable: they float, they don't cover).
+ * bb's nodes), and a mask on the scroller would fade the bars themselves too.
+ *
+ * Each row animates its own OPACITY on one view timeline whose scrollport is inset by the bars: it fades in
+ * as it rises out from under the bottom bar (its "entry" range) and out as it slides under the top bar (its
+ * "exit" range); keyframes placed on those named ranges, one animation per row. Opacity on a scroll timeline
+ * runs on the compositor, off the main thread. (Until 2026-11-27 it was two animations per row on registered
+ * custom properties multiplied into the opacity: those can't be composited, so every scroll frame restyled
+ * ~100 animations on the main thread; kayg measured it as sidebar scroll jank on a MacBook Pro.)
+ *
+ * Off where scroll-driven animations or range keyframes aren't supported (Safari < 26), and with reduced
+ * motion: rows then simply don't fade (the bars stay readable: they float, they don't cover).
  */
+import { R } from "./selectors";
+
 export interface EdgeFade {
   /** A unique name (keyframes are named after it). */
   name: string;
@@ -18,40 +26,30 @@ export interface EdgeFade {
   scroller: string;
   /** The rows inside it that fade (keep them row-sized: a tall block would fade as a whole). */
   rows: string;
-  /** CSS lengths of the bars over the top and bottom edges (each fade spans its bar). Leave one out for an
-   *  edge without a bar (a zero-length range would leave the rows invisible). */
+  /** CSS lengths of the bars over the top and bottom edges. Leave one out for an edge without a bar. */
   top?: string;
   bottom?: string;
-  /** Half a row's height: the fade follows the row's middle (its text), not its top edge. */
-  mid?: string;
 }
 
 export function edgeFadeCSS(f: EdgeFade): string {
-  const mid = f.mid ?? "0px";
-  // Two edges, two animations: both can't drive opacity (the later one would win), so each drives its own
-  // registered number and the opacity is their product. Each is measured from the row's middle:
-  //  - under the bottom bar: a plain view; "entry <mid>" is the row's middle at the scroller's bottom edge
-  //    (0), "entry <bar + mid>" is it at the bar's top (1);
-  //  - under the top bar: the view starts below the bar (inset, less mid); "exit 0px" is the row's middle at
-  //    the bar's bottom (1), "exit <bar>" is it at the scroller's top (0).
-  // So each fade spans its bar: from the bar's inner edge to its outer edge.
-  const parts: { anim: string; timeline: string; range: string }[] = [];
-  if (f.bottom) parts.push({ anim: `cf-fade-in-${f.name} linear both`, timeline: "view(block 0px 0px)", range: `entry ${mid} entry calc(${f.bottom} + ${mid})` });
-  if (f.top) parts.push({ anim: `cf-fade-out-${f.name} linear both`, timeline: `view(block calc(${f.top} - ${mid}) 0px)`, range: `exit 0px exit ${f.top}` });
-  if (!parts.length) return "";
+  if (!f.top && !f.bottom) return "";
+  // Progressive, not linear: a row is at a third when its middle (its text) reaches the bar's inner edge, and
+  // gone once it is wholly under the bar, so whatever the bar holds (wordmark, pills, composer) sits on clear.
+  const frames = [
+    f.bottom ? "entry 0% { opacity: 0; } entry 50% { opacity: 0.35; } entry 100% { opacity: 1; }" : "",
+    f.top ? "exit 0% { opacity: 1; } exit 50% { opacity: 0.35; } exit 100% { opacity: 0; }" : "",
+  ].join(" ");
+  const rows = `${f.scroller} :is(${f.rows})`;
   return `
-@property --cf-fade-in-${f.name} { syntax: "<number>"; inherits: false; initial-value: 1; }
-@property --cf-fade-out-${f.name} { syntax: "<number>"; inherits: false; initial-value: 1; }
-@supports (animation-timeline: view()) {
-  /* Progressive, not linear: 85% of the fade happens in the bar's inner 30%, so whatever is behind the bar's
-     own content (the wordmark, the footer's pills, the composer) is already faint. */
-  @keyframes cf-fade-in-${f.name} { 0% { --cf-fade-in-${f.name}: 0; } 70% { --cf-fade-in-${f.name}: 0.15; } 100% { --cf-fade-in-${f.name}: 1; } }
-  @keyframes cf-fade-out-${f.name} { 0% { --cf-fade-out-${f.name}: 1; } 30% { --cf-fade-out-${f.name}: 0.15; } 100% { --cf-fade-out-${f.name}: 0; } }
-  ${f.scroller} :is(${f.rows}) {
-    animation: ${parts.map((x) => x.anim).join(", ")};
-    animation-timeline: ${parts.map((x) => x.timeline).join(", ")};
-    animation-range: ${parts.map((x) => x.range).join(", ")};
-    opacity: calc(var(--cf-fade-in-${f.name}) * var(--cf-fade-out-${f.name}));
+@supports (animation-timeline: view()) and (animation-range: entry 0%) {
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes cf-edge-${f.name} { ${frames} }
+    ${rows} {
+      animation: cf-edge-${f.name} linear both;
+      animation-timeline: view(block ${f.top ?? "0px"} ${f.bottom ?? "0px"});
+    }
+    /* calm.ts pauses animations while bb is unfocused; these only follow the scroll position. */
+    ${R}[data-cf-asleep] ${rows.replace(R, "").trim()} { animation-play-state: running !important; }
   }
 }
 `;
